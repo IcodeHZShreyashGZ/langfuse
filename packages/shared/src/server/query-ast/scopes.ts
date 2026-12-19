@@ -453,7 +453,9 @@ function cteInScope(
 
 /**
  * Output `column` of `frame`'s select read as a relation: the first branch by
- * name, the later set-operation branches by the position it has there.
+ * name, the later set-operation branches by the position it has there. A
+ * later branch opens under the first branch's {@link cteBodyFrame}, as the
+ * first branch's WITH applies to the whole set operation.
  */
 function outputColumn(
   relation: Relation,
@@ -461,7 +463,7 @@ function outputColumn(
   column: string,
 ): RelationColumn {
   const [, ...later] = setOperands(frame.select);
-  const { parent } = frame;
+  const parent = cteBodyFrame(frame);
   const named = firstBranchColumn(frame, column);
   if (named.column.kind === "opaque" || named.column.kind === "missing") {
     return named.column;
@@ -537,7 +539,7 @@ function firstBranchColumn(
 /** The item at `position` of a later set-operation branch, resolved in its own select. */
 function positionalColumn(
   operand: OperationNode,
-  parent: Frame | undefined,
+  parent: CteBodyFrame,
   position: number,
 ): OutputColumn {
   if (!SelectQueryNode.is(operand)) return NOT_A_SELECT;

@@ -611,13 +611,40 @@ describe("resolveColumn: set operations", () => {
       { table: "scores", column: "name" },
       { table: "observations", column: "trace_id" },
     ]);
-    // Every branch's names resolve in its own select, under the WITH-only
-    // view of the select that reads the subquery.
-    expect(branches).toMatchObject(
-      branches.map(() => ({
-        frame: { parent: { kind: "cteBody", declaring: frame } },
+    // Every branch's names resolve in its own select: the first under the
+    // WITH-only view of the select that reads it, a later one under the
+    // first branch's.
+    const [first, ...later] = branches;
+    if (first.kind !== "item") throw new Error("expected an item");
+    expect(first.frame.parent).toMatchObject({
+      kind: "cteBody",
+      declaring: frame,
+    });
+    expect(later).toMatchObject(
+      later.map(() => ({
+        frame: { parent: { kind: "cteBody", declaring: first.frame } },
       })),
     );
+  });
+
+  it("lets a later branch read a CTE the first branch's WITH declares", () => {
+    const declaresW = db
+      .with("w", (qc) => qc.selectFrom("traces").select("name as k"))
+      .selectFrom("w")
+      .select("w.k")
+      .toOperationNode();
+    const readsW = db
+      .$extendTables<{ w: { k: string } }>()
+      .selectFrom("w")
+      .select("w.k")
+      .toOperationNode();
+    const frame = fromSubquery(unionAll(declaresW, readsW));
+    const [, later] = outputBranches(resolveColumn("k", "c", frame));
+    const [inner] = outputBranches(resolveItem(later));
+    expect(resolveItem(inner)).toMatchObject({
+      kind: "tableColumn",
+      table: "traces",
+    });
   });
 
   it("flattens a nested set operation in emission order", () => {
