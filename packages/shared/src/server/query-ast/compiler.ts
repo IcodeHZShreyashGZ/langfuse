@@ -70,6 +70,7 @@ import {
   isLambdaParamInScope,
   isRelationInScope,
   lambdaFrame,
+  nestedSelectFrame,
   relationCount,
   relationHasColumn,
   resolveColumn,
@@ -819,7 +820,7 @@ export class ClickHouseQueryCompiler extends DefaultQueryCompiler {
     const previousBindType = this.pendingBindType;
     this.pendingBindType = undefined;
     const previousFrame = this.frame;
-    const frame = selectFrame(node, previousFrame);
+    const frame = nestedSelectFrame(node, previousFrame);
     assertRelationsResolve(frame);
     this.frame = frame;
     try {

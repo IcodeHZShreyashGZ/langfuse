@@ -177,6 +177,23 @@ export function cteBodyFrame(declaring: SelectFrame): CteBodyFrame {
 }
 
 /**
+ * The frame of a select nested in `parent`. A FROM/JOIN subquery of
+ * `parent`'s select opens under its {@link cteBodyFrame}: it sees the CTEs
+ * that select declares, but neither its relations nor its aliases, as
+ * ClickHouse has no lateral join. Any other nested select opens under
+ * `parent` itself.
+ */
+export function nestedSelectFrame(
+  select: SelectQueryNode,
+  parent: Frame | undefined,
+): SelectFrame {
+  const fromItem =
+    parent?.kind === "select" &&
+    selectRelations(parent.select).some(({ source }) => source === select);
+  return selectFrame(select, fromItem ? cteBodyFrame(parent) : parent);
+}
+
+/**
  * A column of one FROM/JOIN relation, as one select reads it:
  * - `tableColumn`: a registry table's column (`TABLE_BIND_TYPES`);
  * - `output`: a CTE's or subquery's output column, one entry per set-operation
@@ -372,22 +389,22 @@ function relationColumn(
       : { kind: "tableColumn", relation, table: source.table, column };
   }
   if (source.kind === "opaque") return source;
-  return outputColumn(relation, source.select, source.parent, column);
+  return outputColumn(relation, source.frame, column);
 }
 
 /**
  * What `relation` reads: a registry table, a select (a CTE body or subquery)
- * with the frame its names resolve in, or an opaque source.
+ * in the frame its names resolve in, or an opaque source.
  */
 type RelationSource =
   | { kind: "table"; table: string }
-  | { kind: "select"; select: SelectQueryNode; parent: Frame }
+  | { kind: "select"; frame: SelectFrame }
   | OpaqueColumn;
 
 /**
  * A table reference reads the innermost CTE of that name in scope, else the
- * registry table. A subquery's names resolve in the select whose FROM holds
- * it, a CTE body's in the declaring select's {@link CteBodyFrame}.
+ * registry table. A CTE body's names resolve under the declaring select's
+ * {@link CteBodyFrame}, a subquery's in its {@link nestedSelectFrame}.
  */
 function relationSource(
   relation: Relation,
@@ -400,8 +417,10 @@ function relationSource(
       return SelectQueryNode.is(cte.node.expression)
         ? {
             kind: "select",
-            select: cte.node.expression,
-            parent: cteBodyFrame(cte.declaring),
+            frame: selectFrame(
+              cte.node.expression,
+              cteBodyFrame(cte.declaring),
+            ),
           }
         : NOT_A_SELECT;
     }
@@ -411,7 +430,7 @@ function relationSource(
     );
   }
   if (SelectQueryNode.is(relation.source)) {
-    return { kind: "select", select: relation.source, parent: scope };
+    return { kind: "select", frame: nestedSelectFrame(relation.source, scope) };
   }
   return NOT_A_SELECT;
 }
@@ -433,17 +452,17 @@ function cteInScope(
 }
 
 /**
- * Output `column` of `select` read as a relation: the first branch by name,
- * the later set-operation branches by the position it has there.
+ * Output `column` of `frame`'s select read as a relation: the first branch by
+ * name, the later set-operation branches by the position it has there.
  */
 function outputColumn(
   relation: Relation,
-  select: SelectQueryNode,
-  parent: Frame,
+  frame: SelectFrame,
   column: string,
 ): RelationColumn {
-  const [first, ...later] = setOperands(select);
-  const named = firstBranchColumn(selectFrame(first, parent), column);
+  const [, ...later] = setOperands(frame.select);
+  const { parent } = frame;
+  const named = firstBranchColumn(frame, column);
   if (named.column.kind === "opaque" || named.column.kind === "missing") {
     return named.column;
   }
@@ -518,7 +537,7 @@ function firstBranchColumn(
 /** The item at `position` of a later set-operation branch, resolved in its own select. */
 function positionalColumn(
   operand: OperationNode,
-  parent: Frame,
+  parent: Frame | undefined,
   position: number,
 ): OutputColumn {
   if (!SelectQueryNode.is(operand)) return NOT_A_SELECT;
@@ -554,9 +573,7 @@ function starOpaqueReason(frame: SelectFrame): string | undefined {
       const source = relationSource(relation, frame);
       if (source.kind === "opaque") return source.reason;
       if (source.kind === "select") {
-        const reason = starOpaqueReason(
-          selectFrame(source.select, source.parent),
-        );
+        const reason = starOpaqueReason(source.frame);
         if (reason !== undefined) return reason;
       }
     }

@@ -886,6 +886,51 @@ describe("typed params from the column registry", () => {
     expect(sql).toMatch(/bookmarked = \{p\d+:Int64\}/);
   });
 
+  // ClickHouse has no lateral join: a FROM subquery sees neither the select
+  // that holds it nor that select's other relations.
+  it.each([
+    [
+      "its own alias",
+      () =>
+        getClickhouseKysely()
+          .selectFrom((qb) =>
+            qb
+              .selectFrom("traces as t")
+              .$call(withoutDedup(["traces"], TEST_FIXTURE_REASON))
+              .select(sql_.ref<string>("s.id").as("id"))
+              .as("s"),
+          )
+          .select("s.id")
+          .where("s.id", "=", "x"),
+    ],
+    [
+      "the relation joined after it",
+      () =>
+        getClickhouseKysely()
+          .selectFrom((qb) =>
+            qb
+              .selectFrom("traces as t")
+              .$call(withoutDedup(["traces"], TEST_FIXTURE_REASON))
+              .select(sql_.ref<string>("b.id").as("id"))
+              .as("a"),
+          )
+          .innerJoin(
+            (qb) =>
+              qb
+                .selectFrom("traces")
+                .$call(withoutDedup(["traces"], TEST_FIXTURE_REASON))
+                .select("id")
+                .as("b"),
+            "b.id",
+            "a.id",
+          )
+          .select("a.id")
+          .where("a.id", "=", "x"),
+    ],
+  ])("rejects a FROM subquery reading %s", (_, build) => {
+    expect(() => compile(build())).toThrow(QueryCompileError);
+  });
+
   // A set operation's output column takes its first branch's type.
   it("types a set-operation output from its first branch", () => {
     const db = getClickhouseKysely();

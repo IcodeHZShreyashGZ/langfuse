@@ -384,7 +384,10 @@ describe("resolveColumn: outputs", () => {
     const [branch] = outputBranches(resolveColumn("n", "sub", frame));
     expect(branch).toMatchObject({
       kind: "item",
-      frame: { select: subquery(frame), parent: frame },
+      frame: {
+        select: subquery(frame),
+        parent: { kind: "cteBody", declaring: frame },
+      },
     });
     expect(resolveItem(branch)).toMatchObject({ kind: "tableColumn" });
     expect(resolveColumn("no_such_column", "sub", frame).kind).toBe("missing");
@@ -608,9 +611,12 @@ describe("resolveColumn: set operations", () => {
       { table: "scores", column: "name" },
       { table: "observations", column: "trace_id" },
     ]);
-    // Every branch's names resolve in its own select, under the same parent.
+    // Every branch's names resolve in its own select, under the WITH-only
+    // view of the select that reads the subquery.
     expect(branches).toMatchObject(
-      branches.map(() => ({ frame: { parent: frame } })),
+      branches.map(() => ({
+        frame: { parent: { kind: "cteBody", declaring: frame } },
+      })),
     );
   });
 
