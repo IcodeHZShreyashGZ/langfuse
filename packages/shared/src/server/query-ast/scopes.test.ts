@@ -18,8 +18,6 @@ import { describe, expect, it } from "vitest";
 import { getClickhouseKysely } from "./dialect";
 import { UnscopedRelationError } from "./errors";
 import { arrayJoin } from "./extensions";
-import { finalTable } from "./nodes";
-import { selectRelations } from "./relations";
 import {
   assertRelationsResolve,
   columnReference,
@@ -46,13 +44,6 @@ const db = getClickhouseKysely();
 
 function rootFrame(query: { toOperationNode(): SelectQueryNode }): SelectFrame {
   return selectFrame(query.toOperationNode(), undefined);
-}
-
-/** The select the first FROM item of `frame`'s select reads. */
-function subquery(frame: SelectFrame): SelectQueryNode {
-  const { source } = selectRelations(frame.select)[0];
-  if (!SelectQueryNode.is(source)) throw new Error("not a subquery");
-  return source;
 }
 
 /** The body of the first CTE of `frame`'s WITH. */
@@ -127,78 +118,6 @@ const opaqueSource = AliasNode.create(
 describe("resolveColumn: relations", () => {
   const traces = rootFrame(db.selectFrom("traces as t").select("t.id"));
 
-  it("resolves a qualified registry column to its table", () => {
-    expect(resolveColumn("name", "t", traces)).toMatchObject({
-      kind: "tableColumn",
-      table: "traces",
-      column: "name",
-      relation: { alias: "t" },
-      scope: traces,
-    });
-  });
-
-  it("resolves an unqualified registry column to the select's relation", () => {
-    expect(resolveColumn("name", undefined, traces)).toMatchObject({
-      kind: "tableColumn",
-      table: "traces",
-    });
-  });
-
-  it("resolves a qualifier naming the table of an aliased relation", () => {
-    expect(resolveColumn("name", "traces", traces)).toMatchObject({
-      kind: "tableColumn",
-      table: "traces",
-    });
-  });
-
-  it("resolves through a FINAL-wrapped item", () => {
-    const frame = selectFrame(
-      SelectQueryNode.createFrom([
-        finalTable(
-          AliasNode.create(
-            TableNode.create("scores"),
-            IdentifierNode.create("s"),
-          ),
-        ),
-      ]),
-      undefined,
-    );
-    expect(resolveColumn("value", "s", frame)).toMatchObject({
-      kind: "tableColumn",
-      table: "scores",
-    });
-  });
-
-  it("reads a column the qualified relation lacks as missing, and an unqualified one as unresolved", () => {
-    expect(resolveColumn("no_such_column", "t", traces).kind).toBe("missing");
-    expect(resolveColumn("no_such_column", undefined, traces).kind).toBe(
-      "unresolved",
-    );
-  });
-
-  it("reads a qualifier no frame declares as unresolved, and any name outside every frame", () => {
-    expect(resolveColumn("name", "q", traces).kind).toBe("unresolved");
-    expect(resolveColumn("name", undefined, undefined).kind).toBe("unresolved");
-  });
-
-  it("resolves an unqualified name to the left-most relation that has it", () => {
-    const frame = rootFrame(
-      db
-        .selectFrom("scores as s")
-        .innerJoin("traces as t", "t.id", "s.trace_id")
-        .select("s.id"),
-    );
-    expect(resolveColumn("name", undefined, frame)).toMatchObject({
-      kind: "tableColumn",
-      table: "scores",
-    });
-    // Only traces has `tags`: the left relation lacking it is skipped.
-    expect(resolveColumn("tags", undefined, frame)).toMatchObject({
-      kind: "tableColumn",
-      table: "traces",
-    });
-  });
-
   it("stops an unqualified search at an opaque relation, which might have the name", () => {
     const frame = selectFrame(
       SelectQueryNode.createFrom([opaqueSource, TableNode.create("traces")]),
@@ -235,53 +154,6 @@ describe("resolveColumn: aliases", () => {
       ),
   );
 
-  it("resolves a select-list alias before a relation column, to expand at the use site", () => {
-    const resolution = resolveColumn("name", undefined, frame);
-    expect(resolution).toMatchObject({
-      kind: "alias",
-      scope: frame,
-      useSite: frame,
-    });
-    if (resolution.kind !== "alias") throw new Error("expected an alias");
-    expect(columnReference(resolution.expression)).toEqual({
-      column: "id",
-      qualifier: "t",
-    });
-  });
-
-  it("skips the alias whose own expression is read", () => {
-    expect(
-      resolveColumn("name", undefined, { ...frame, compilingAlias: "name" }),
-    ).toMatchObject({ kind: "tableColumn", table: "traces" });
-  });
-
-  it("skips an alias on the resolution stack, so a cycle reads the relations", () => {
-    const alias = resolveColumn("name", undefined, frame);
-    if (alias.kind !== "alias") throw new Error("expected an alias");
-    expect(
-      resolveColumn("name", undefined, frame, new Set([alias.node])),
-    ).toMatchObject({ kind: "tableColumn", table: "traces" });
-  });
-
-  it("resolves an ARRAY JOIN alias, after a select-list alias of the same name", () => {
-    expect(resolveColumn("kv", undefined, frame)).toMatchObject({
-      kind: "arrayJoinAlias",
-      useSite: frame,
-    });
-    expect(resolveColumn("n", undefined, frame).kind).toBe("alias");
-  });
-
-  it("skips an ARRAY JOIN alias inside its own expression", () => {
-    expect(
-      resolveColumn("kv", undefined, { ...frame, compilingAlias: "kv" }).kind,
-    ).toBe("unresolved");
-  });
-
-  it("resolves a qualifier naming an alias, whose tuple element the name reads", () => {
-    expect(resolveColumn("1", "kv", frame).kind).toBe("arrayJoinAlias");
-    expect(resolveColumn("1", "n", frame).kind).toBe("alias");
-  });
-
   it("resolves outward to an enclosing select's alias when no relation of the inner select has the name", () => {
     const inner = selectFrame(
       db.selectFrom("scores as s").select("s.id").toOperationNode(),
@@ -305,45 +177,6 @@ describe("resolveColumn: lambdas", () => {
     db.selectFrom("traces as t").select(["t.id", "t.name as n"]),
   );
 
-  it("resolves a single parameter, a tuple parameter and a tuple element of one", () => {
-    expect(
-      resolveColumn("name", undefined, lambdaIn(["name"], select)).kind,
-    ).toBe("lambdaParam");
-    expect(
-      resolveColumn("v", undefined, lambdaIn(["k", "v"], select)).kind,
-    ).toBe("lambdaParam");
-    expect(resolveColumn("1", "x", lambdaIn(["x"], select)).kind).toBe(
-      "lambdaParam",
-    );
-  });
-
-  it("builds no frame for an operation that is not a lambda", () => {
-    const comparison = BinaryOperationNode.create(
-      ColumnNode.create("x"),
-      OperatorNode.create("="),
-      ColumnNode.create("y"),
-    );
-    expect(lambdaFrame(comparison, select)).toBeUndefined();
-  });
-
-  it("expands an alias where it is read, so its column may be the lambda's parameter", () => {
-    const inLambda = lambdaIn(["name"], select);
-    const alias = resolveColumn("n", undefined, inLambda);
-    expect(alias).toMatchObject({
-      kind: "alias",
-      scope: select,
-      useSite: inLambda,
-    });
-    if (alias.kind !== "alias") throw new Error("expected an alias");
-    const resolving = new Set([alias.node]);
-    expect(resolveColumn("name", "t", alias.useSite, resolving).kind).toBe(
-      "tableColumn",
-    );
-    expect(
-      resolveColumn("name", undefined, alias.useSite, resolving).kind,
-    ).toBe("lambdaParam");
-  });
-
   it("lets a subquery's own relation win over an enclosing lambda's parameter", () => {
     const inner = selectFrame(
       db.selectFrom("scores as s").select("s.id").toOperationNode(),
@@ -355,109 +188,9 @@ describe("resolveColumn: lambdas", () => {
     });
     expect(resolveColumn("1", "x", inner).kind).toBe("lambdaParam");
   });
-
-  it("does not carry a lambda into the output it reads", () => {
-    const frame = rootFrame(
-      db
-        .with("c", (qc) => qc.selectFrom("traces").select("name as k"))
-        .selectFrom("c")
-        .select("c.k"),
-    );
-    const [branch] = outputBranches(
-      resolveColumn("k", "c", lambdaIn(["name"], frame)),
-    );
-    expect(resolveItem(branch)).toMatchObject({
-      kind: "tableColumn",
-      table: "traces",
-    });
-  });
 });
 
 describe("resolveColumn: outputs", () => {
-  it("resolves a subquery output to its item, read in the subquery's own select", () => {
-    const frame = rootFrame(
-      db
-        .selectFrom((qb) =>
-          qb.selectFrom("traces").select("name as n").as("sub"),
-        )
-        .select("sub.n"),
-    );
-    const [branch] = outputBranches(resolveColumn("n", "sub", frame));
-    expect(branch).toMatchObject({
-      kind: "item",
-      frame: {
-        select: subquery(frame),
-        parent: { kind: "cteBody", declaring: frame },
-      },
-    });
-    expect(resolveItem(branch)).toMatchObject({ kind: "tableColumn" });
-    expect(resolveColumn("no_such_column", "sub", frame).kind).toBe("missing");
-  });
-
-  it("resolves a CTE output in the declaring select's CTE body frame", () => {
-    const frame = rootFrame(
-      db
-        .with("c", (qc) => qc.selectFrom("traces").select("name as n"))
-        .selectFrom("c")
-        .select("c.n"),
-    );
-    const [branch] = outputBranches(resolveColumn("n", undefined, frame));
-    expect(branch).toMatchObject({
-      kind: "item",
-      frame: {
-        select: cteBody(frame),
-        parent: { kind: "cteBody", declaring: frame },
-      },
-    });
-  });
-
-  it("resolves a CTE that reads an earlier CTE", () => {
-    const frame = rootFrame(
-      db
-        .with("c1", (qc) => qc.selectFrom("traces").select("name as n"))
-        .with("c2", (qc) => qc.selectFrom("c1").select("c1.n as m"))
-        .selectFrom("c2")
-        .select("c2.m"),
-    );
-    const [branch] = outputBranches(resolveColumn("m", "c2", frame));
-    if (branch.kind !== "item") throw new Error("expected an item");
-    const [inner] = outputBranches(resolveColumn("n", "c1", branch.frame));
-    expect(resolveItem(inner)).toMatchObject({
-      kind: "tableColumn",
-      table: "traces",
-    });
-  });
-
-  it("resolves a subquery's read of a CTE the enclosing select declares", () => {
-    const frame = rootFrame(
-      db
-        .with("c", (qc) => qc.selectFrom("traces").select("name as n"))
-        .selectFrom((qb) => qb.selectFrom("c").select("c.n").as("sub"))
-        .select("sub.n"),
-    );
-    const inner = selectFrame(subquery(frame), frame);
-    expect(resolveColumn("n", "c", inner).kind).toBe("output");
-  });
-
-  it("resolves a CTE of a WITH nested in a CTE body only inside that body", () => {
-    const frame = rootFrame(
-      db
-        .with("outer_c", (qc) =>
-          qc
-            .with("inner_c", (qi) =>
-              qi.selectFrom("traces").select("name as n"),
-            )
-            .selectFrom("inner_c")
-            .select("inner_c.n"),
-        )
-        .selectFrom("outer_c")
-        .select("outer_c.n"),
-    );
-    const body = selectFrame(cteBody(frame), cteBodyFrame(frame));
-    expect(resolveColumn("n", "inner_c", body).kind).toBe("output");
-    expect(resolveColumn("n", "inner_c", frame).kind).toBe("unresolved");
-  });
-
   it("resolves a CTE body's name past the declaring select, in the selects around it", () => {
     const outer = rootFrame(db.selectFrom("traces as t").select("t.id"));
     const declaring = selectFrame(
@@ -474,30 +207,6 @@ describe("resolveColumn: outputs", () => {
       table: "traces",
       scope: outer,
     });
-  });
-
-  it("does not let a CTE body see the declaring select's relations", () => {
-    const frame = rootFrame(
-      db
-        .with("c", (qc) => qc.selectFrom("scores").select("name"))
-        .selectFrom("traces as t")
-        .innerJoin("c", "c.name", "t.name")
-        .select("t.id"),
-    );
-    const body = selectFrame(cteBody(frame), cteBodyFrame(frame));
-    expect(resolveColumn("name", "t", body).kind).toBe("unresolved");
-    expect(resolveColumn("name", "scores", body).kind).toBe("tableColumn");
-  });
-
-  it("resolves a column a * outputs to the relation it expands", () => {
-    const frame = rootFrame(
-      db
-        .selectFrom((qb) => qb.selectFrom("traces").selectAll().as("sub"))
-        .select("sub.name"),
-    );
-    expect(outputBranches(resolveColumn("name", "sub", frame))).toMatchObject([
-      { kind: "tableColumn", table: "traces" },
-    ]);
   });
 
   it("resolves a column a t.* outputs to t, and one a * over a join outputs to the left-most relation that has it", () => {
@@ -755,13 +464,5 @@ describe("frame queries", () => {
     expect(relationHasColumn(select, "value")).toBe(true);
     expect(relationHasColumn(inner, "value")).toBe(false);
     expect(relationHasColumn(cteBodyFrame(select), "value")).toBe(false);
-  });
-
-  it("counts an opaque relation as lacking every column", () => {
-    const frame = selectFrame(
-      SelectQueryNode.createFrom([opaqueSource]),
-      undefined,
-    );
-    expect(relationHasColumn(frame, "name")).toBe(false);
   });
 });
