@@ -971,8 +971,16 @@ export class ClickHouseQueryCompiler extends DefaultQueryCompiler {
         return {
           reason: `Cannot type the value compared to ${column}: it may come from a relation whose columns are unknown. ${resolution.reason} Qualify the column with the alias of a registered relation.`,
         };
-      default:
+      case "tableColumn":
+      case "output":
+      case "missing":
         return this.outputBindType(resolution);
+      default: {
+        const unexpected: never = resolution;
+        throw new Error(
+          `Unexpected resolution: ${(unexpected as { kind: string }).kind}`,
+        );
+      }
     }
   }
 
@@ -996,6 +1004,12 @@ export class ClickHouseQueryCompiler extends DefaultQueryCompiler {
         return { reason: column.reason };
       case "missing":
         return undefined;
+      default: {
+        const unexpected: never = column;
+        throw new Error(
+          `Unexpected output column: ${(unexpected as { kind: string }).kind}`,
+        );
+      }
     }
   }
 
@@ -1028,6 +1042,12 @@ export class ClickHouseQueryCompiler extends DefaultQueryCompiler {
         return {
           reason: `Cannot type the value compared to ${qualifier}.${column}: "${qualifier}" names no relation in scope, so it is read as a column, whose subcolumns and tuple elements the registry does not type. Bind the value with typedValue(...).`,
         };
+      default: {
+        const unexpected: never = resolution;
+        throw new Error(
+          `Unexpected resolution: ${(unexpected as { kind: string }).kind}`,
+        );
+      }
     }
   }
 
