@@ -829,6 +829,30 @@ describe("typed params from the column registry", () => {
     expect(sql).toMatch(/value > \{p\d+:Float64\}/);
   });
 
+  it("types a CTE read in a subquery inside a lambda from the CTE body", () => {
+    const { sql } = compile(
+      getClickhouseKysely()
+        .with("c", (qc) => qc.selectFrom("events").select("start_time"))
+        .selectFrom("events as e")
+        .select("e.span_id")
+        .where((eb) =>
+          arrayExists(
+            () =>
+              eb(
+                sql_.ref("x"),
+                "in",
+                eb
+                  .selectFrom("c")
+                  .select("c.start_time")
+                  .where("c.start_time", ">=", START),
+              ),
+            [eb.ref("e.metadata_names")],
+          ),
+        ),
+    );
+    expect(sql).toMatch(/c\.start_time >= \{p\d+:DateTime64\(6\)\}/);
+  });
+
   // ClickHouse expands `st` to `start_time` inside the lambda, where it names the parameter.
   it("binds an alias read inside a lambda by value when its column is the lambda's parameter", () => {
     const param = ColumnNode.create("start_time");
@@ -1041,6 +1065,44 @@ describe("typed params from the column registry", () => {
       );
       expect(sql).toMatch(/is_deleted = \{p\d+:Int64\}/);
     });
+
+    // `t` names a relation of the outer select only, so the subquery's `t.*`
+    // expands none of its own relations, and its columns are unknown.
+    it.each([
+      [
+        "qualified",
+        "sub.name",
+        /Cannot type the value compared to sub\.name: It selects t\.\* but no relation/,
+      ],
+      [
+        "unqualified",
+        "name",
+        /Cannot type the value compared to name: it may come from a relation whose columns are unknown/,
+      ],
+    ])(
+      "rejects a value bound against a %s column of a subquery whose t.* names no relation",
+      (_, column, error) => {
+        const sub = db
+          .selectFrom("scores")
+          .$call(withoutDedup(["scores"], TEST_FIXTURE_REASON))
+          .selectAll("t" as "scores")
+          .as("sub");
+        expect(() =>
+          compile(
+            db
+              .selectFrom("traces as t")
+              .$call(withoutDedup(["traces"], TEST_FIXTURE_REASON))
+              .select("t.id")
+              .where("t.id", "in", (eb) =>
+                eb
+                  .selectFrom(sub)
+                  .select("sub.id")
+                  .where(db.dynamic.ref(column), "=", "x"),
+              ),
+          ),
+        ).toThrow(error);
+      },
+    );
 
     // `metadata` is a column of `scores`, so `metadata.a` compiles as its
     // subcolumn, whose type the registry does not record.
