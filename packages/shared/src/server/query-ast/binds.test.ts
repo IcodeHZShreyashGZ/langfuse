@@ -915,12 +915,11 @@ describe("typed params from the column registry", () => {
               .as("a"),
           )
           .innerJoin(
-            (qb) =>
-              qb
-                .selectFrom("traces")
-                .$call(withoutDedup(["traces"], TEST_FIXTURE_REASON))
-                .select("id")
-                .as("b"),
+            getClickhouseKysely()
+              .selectFrom("traces")
+              .$call(withoutDedup(["traces"], TEST_FIXTURE_REASON))
+              .select("id")
+              .as("b"),
             "b.id",
             "a.id",
           )
