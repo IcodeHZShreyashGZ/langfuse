@@ -4,7 +4,21 @@
  * bind type; a pass can fold the same resolution to its own verdict.
  *
  * A place in a query is a {@link Frame} chain, innermost first, built from the
- * AST alone: the selects, lambdas and CTE bodies around the name. One call to
+ * AST alone: the selects, lambdas and CTE bodies around the name. Each node
+ * that opens a scope gets its frame from one constructor:
+ * - the root select: {@link selectFrame} with no parent;
+ * - a select nested in another (a FROM/JOIN subquery, an `in (select …)`, a
+ *   scalar subquery, a set-operation operand): {@link nestedSelectFrame},
+ *   which opens a FROM/JOIN subquery under the holding select's
+ *   {@link cteBodyFrame};
+ * - a CTE body: {@link selectFrame} under the declaring select's
+ *   {@link cteBodyFrame};
+ * - a later set-operation branch read as a relation's output: under the
+ *   first branch's {@link cteBodyFrame}. The compiler types only the first
+ *   branch, so it opens later branches as nested selects;
+ * - an `x -> body` lambda: {@link lambdaFrame}.
+ *
+ * One call to
  * {@link resolveColumn} takes one hop, to a lambda parameter, a select-list or
  * ARRAY JOIN alias, a registry table column, or a CTE's or subquery's output
  * column; the caller follows an alias or output to the next name itself.
@@ -156,6 +170,11 @@ export type Frame = SelectFrame | LambdaFrame | CteBodyFrame;
 /** The innermost non-lambda frame around a name: the select it is read in, or a CTE body's view of its declaring select. */
 export type Scope = SelectFrame | CteBodyFrame;
 
+/**
+ * The frame of `select` read under `parent`: its WITH, relations and aliases,
+ * then `parent`'s names. For a select nested in another, use
+ * {@link nestedSelectFrame}, which picks the parent ClickHouse resolves in.
+ */
 export function selectFrame(
   select: SelectQueryNode,
   parent: Frame | undefined,
@@ -172,6 +191,11 @@ export function lambdaFrame(
   return params && { kind: "lambda", params, parent };
 }
 
+/**
+ * The WITH-only view of `declaring`: a frame that sees the CTEs its WITH
+ * declares, then `declaring`'s parent. A CTE body and a FROM/JOIN subquery
+ * open under it.
+ */
 export function cteBodyFrame(declaring: SelectFrame): CteBodyFrame {
   return { kind: "cteBody", declaring, parent: declaring.parent };
 }
