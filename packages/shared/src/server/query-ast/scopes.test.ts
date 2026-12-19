@@ -10,6 +10,7 @@ import {
   SetOperationNode,
   TableNode,
   TupleNode,
+  sql,
   type OperationNode,
 } from "kysely";
 import { describe, expect, it } from "vitest";
@@ -504,8 +505,16 @@ describe("resolveColumn: outputs", () => {
       .selectFrom("scores as s")
       .innerJoin("traces as t", "t.id", "s.trace_id");
     const onlyT = fromSubquery(joined.selectAll("t").toOperationNode());
+    const rawT = fromSubquery(
+      SelectQueryNode.cloneWithSelections(joined.toOperationNode(), [
+        SelectionNode.create(sql.ref("t.*").toOperationNode()),
+      ]),
+    );
     const both = fromSubquery(joined.selectAll().toOperationNode());
     expect(outputBranches(resolveColumn("name", "c", onlyT))).toMatchObject([
+      { kind: "tableColumn", table: "traces" },
+    ]);
+    expect(outputBranches(resolveColumn("name", "c", rawT))).toMatchObject([
       { kind: "tableColumn", table: "traces" },
     ]);
     expect(outputBranches(resolveColumn("name", "c", both))).toMatchObject([
