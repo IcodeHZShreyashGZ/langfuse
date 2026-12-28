@@ -16,7 +16,11 @@ import { useApiKeyListPage } from "@/src/features/apiKeys/hooks/useApiKeyListPag
 import { useSessionAuthorizationContext } from "@/src/features/apiKeys/hooks/useSessionAuthorizationContext";
 import { type AuthorizationContext } from "@/src/features/auth/policy/types";
 import { usePostHogClientCapture } from "@/src/features/posthog-analytics/usePostHogClientCapture";
-import { api, reportNonTrpcError } from "@/src/utils/api";
+import {
+  api,
+  reportNonTrpcError,
+  reportTrpcErrorWithoutToast,
+} from "@/src/utils/api";
 import { type RouterOutput } from "@/src/utils/types";
 import {
   ServiceAccountApiKeyTable,
@@ -55,7 +59,13 @@ export function ConnectedServiceAccountApiKeyTable({
   const tableData = useTableData(apiKeys, orgId, orgName);
 
   const deleteApiKey = api.apiKeys.delete.useMutation({
-    onSuccess: () => utils.apiKeys.invalidate(),
+    onSuccess: () =>
+      Promise.all([
+        utils.apiKeys.invalidate(),
+        utils.projectApiKeys.invalidate(),
+        utils.organizationApiKeys.invalidate(),
+      ]),
+    onError: (error) => reportTrpcErrorWithoutToast(error, "api-keys"),
   });
   const onViewPermissions = useCallback(
     (permissions: ViewedPermissions) => setViewedPermissions(permissions),

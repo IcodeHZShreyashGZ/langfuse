@@ -36,6 +36,22 @@ describe("API key search contract", () => {
     });
   });
 
+  it.each(["name:(a OR b)", "-name:=ci", "user:(ada OR bob)"])(
+    "commits %s as a name or user option filter",
+    (query) => {
+      expect(planCommit(query, undefined, registry)).toMatchObject({
+        status: "committed",
+        filters: [{ type: "stringOptions" }],
+      });
+    },
+  );
+
+  it("rejects a text match on permission, which the list cannot filter by", () => {
+    expect(
+      planCommit("permission:*read*", undefined, registry).status,
+    ).not.toBe("committed");
+  });
+
   it("keeps the search bar invariants", () => {
     expect(
       runSearchBarInvariants({

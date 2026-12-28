@@ -15,7 +15,11 @@ import { type ViewedPermissions } from "@/src/features/apiKeys/components/ApiKey
 import { useApiKeyListPage } from "@/src/features/apiKeys/hooks/useApiKeyListPage";
 import { usePostHogClientCapture } from "@/src/features/posthog-analytics/usePostHogClientCapture";
 import { type PermissionLimit } from "@/src/features/rbac/components/RolePermissionList";
-import { api, reportNonTrpcError } from "@/src/utils/api";
+import {
+  api,
+  reportNonTrpcError,
+  reportTrpcErrorWithoutToast,
+} from "@/src/utils/api";
 import { type RouterOutput } from "@/src/utils/types";
 import { UserApiKeyTable, type UserApiKeyRow } from "./UserApiKeyTable";
 
@@ -48,7 +52,13 @@ export function ConnectedUserApiKeyTable({
     useState<ViewedPermissions | null>(null);
 
   const deleteApiKey = api.apiKeys.delete.useMutation({
-    onSuccess: () => utils.apiKeys.invalidate(),
+    onSuccess: () =>
+      Promise.all([
+        utils.apiKeys.invalidate(),
+        utils.projectApiKeys.invalidate(),
+        utils.organizationApiKeys.invalidate(),
+      ]),
+    onError: (error) => reportTrpcErrorWithoutToast(error, "api-keys"),
   });
   const onViewPermissions = useCallback(
     (permissions: ViewedPermissions) => setViewedPermissions(permissions),
