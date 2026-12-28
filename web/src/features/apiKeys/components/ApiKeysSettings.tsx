@@ -9,6 +9,7 @@ import { ConnectedServiceAccountApiKeyTable } from "@/src/features/apiKeys/compo
 import { ConnectedUserApiKeyTable } from "@/src/features/apiKeys/components/UserApiKeyTable/ConnectedUserApiKeyTable";
 import { TableSearchBar } from "@/src/features/search-bar/components/TableSearchBar";
 import { withFieldOptions } from "@/src/features/search-bar/lib/fields";
+import { type ObservedOptions } from "@/src/features/search-bar/lib/observed-options";
 
 /** ApiKeysSettings is the organization settings page for every user and service account API key the member may see */
 export function ApiKeysSettings({
@@ -43,7 +44,7 @@ function ApiKeysSettingsContent({
 }) {
   const [filter, setFilter] = useState<FilterState>([]);
   const [searchQuery, setSearchQuery] = useState<string | null>(null);
-  const registry = useSearchRegistry(organization.projects);
+  const { registry, observed } = useProjectSearch(organization.projects);
   const { data: session } = useSession();
 
   return (
@@ -55,7 +56,7 @@ function ApiKeysSettingsContent({
             registry={registry}
             filterState={filter}
             setFilterState={setFilter}
-            observed={undefined}
+            observed={observed}
             isV4={false}
             inset
             searchIcon
@@ -102,22 +103,24 @@ function ApiKeysSettingsContent({
   );
 }
 
-/** useSearchRegistry lets the search bar take the organization's live projects by name */
-function useSearchRegistry(
+/** useProjectSearch lets the search bar take and suggest the organization's live projects by name */
+function useProjectSearch(
   projects: { id: string; name: string; deletedAt?: Date | string | null }[],
-) {
-  return useMemo(
-    () =>
-      withFieldOptions(
+): { registry: typeof apiKeySearchRegistry; observed: ObservedOptions } {
+  return useMemo(() => {
+    const liveProjects = projects.filter((project) => !project.deletedAt);
+    return {
+      registry: withFieldOptions(
         apiKeySearchRegistry,
         "project",
-        projects
-          .filter((project) => !project.deletedAt)
-          .map((project) => ({
-            value: project.id,
-            displayValue: project.name,
-          })),
+        liveProjects.map((project) => ({
+          value: project.id,
+          displayValue: project.name,
+        })),
       ),
-    [projects],
-  );
+      observed: {
+        project: liveProjects.map((project) => ({ value: project.id })),
+      },
+    };
+  }, [projects]);
 }
