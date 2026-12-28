@@ -22,7 +22,7 @@ import {
 } from "@langfuse/shared/rbac";
 
 import { apiKeyRoleDisplay } from "@/src/features/apiKey/fns/apiKeyRoleDisplay";
-import { apiKeyFilterColumns } from "@/src/features/apiKeys/apiKeyFilterColumns";
+import { apiKeyFilterColumns } from "@/src/features/apiKeys/constants/apiKeyFilterColumns";
 import { excludeGatewayApiKeys } from "@/src/features/ai-gateway/server/apiKey/excludeGatewayApiKeys";
 import { type ServerContext } from "@/src/features/context/server";
 import { hasAccess } from "@/src/features/rbac/utils/checkAccess";
