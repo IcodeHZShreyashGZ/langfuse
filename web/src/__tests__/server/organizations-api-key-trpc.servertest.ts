@@ -698,6 +698,22 @@ describe("organization API keys trpc", () => {
       ).rejects.toThrow(TRPCError);
     });
 
+    it("rejects a regular member with FORBIDDEN for a missing key id", async () => {
+      await expect(
+        memberCaller.organizationApiKeys.delete({
+          orgId: organizationId,
+          id: randomUUID(),
+        }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(
+        memberCaller.organizationApiKeys.updateName({
+          orgId: organizationId,
+          keyId: randomUUID(),
+          name: "probe",
+        }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+
     it("admin cannot delete API key", async () => {
       // Create a key as owner
       const apiKeyResult = await ownerCaller.organizationApiKeys.create({
