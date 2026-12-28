@@ -79,9 +79,23 @@ function ownerActionsOf(
   if (apiKey.scope !== "USER" || !apiKey.role) return null;
   const policies = apiKey.user && holder.policiesByOwner.get(apiKey.user.id);
   if (!policies) return [];
+  const projectIds = candidateProjectIds(policies, holder.projectIds);
   return roleActions(apiKey.role).filter((action) =>
-    holdsAction(policies, holder, action),
+    holdsAction(policies, holder.orgId, projectIds, action),
   );
+}
+
+/** candidateProjectIds keeps the projects the policies name plus one they don't, since every unnamed project gets the same wildcard decision */
+function candidateProjectIds(
+  policies: Policy[],
+  projectIds: string[],
+): string[] {
+  const named = new Set(policies.flatMap((policy) => policy.resources));
+  const isNamed = (id: string) => named.has(ProjectId(id));
+  const explicit = projectIds.filter(isNamed);
+  const unnamed = projectIds.find((id) => !isNamed(id));
+  if (unnamed === undefined) return explicit;
+  return [...explicit, unnamed];
 }
 
 /** roleActions is every action the role's catalog policies allow */
@@ -95,7 +109,8 @@ function roleActions(role: SystemRole): Action[] {
 /** holdsAction reports whether the policies allow an org action on the org, or a project action on any of its projects */
 function holdsAction(
   policies: Policy[],
-  { orgId, projectIds }: OwnerHolder,
+  orgId: string,
+  projectIds: string[],
   action: Action,
 ): boolean {
   const tenant = OrganizationId(orgId);
