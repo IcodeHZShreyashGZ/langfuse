@@ -194,11 +194,8 @@ The session consumer emits distributions under `langfuse.session_dispatch`:
 | --- | --- | --- |
 | `read_duration_ms` | `query:payload` | Time to stream a job's sessions from `events_full`, without the assembly that runs between rows. |
 | `assembly_duration_ms` | - | Time one session's transcript assembly blocks the main thread. |
-| `payload_bytes` | `scope:session\|job` | UTF-8 bytes of the streamed input, output, metadata and tool columns. `scope:job` is emitted only when the read completes. |
-| `observations` | - | Rows streamed per session. |
+| `observations` | - | Rows streamed per session, including rows past the `maxSessionRows` stop. |
 | `transcript_json_characters` | - | JSON length of an assembled transcript, also when it exceeds the limit and is not stored. |
-
-`payload_bytes` and `observations` include rows past the `maxSessionRows` stop. Compare `payload_bytes{scope:job}` with `estimated_serialized_event_bytes{scope:batch}` to check the Redis estimate that sizes jobs; the estimate also counts IDs, names and a fixed allowance per row.
 
 The eligible and recorded counters reuse the already-computed serialized size and
 per-trace aggregates. Recorded volume is emitted after each acknowledged Lua

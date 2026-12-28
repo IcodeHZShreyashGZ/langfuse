@@ -490,7 +490,7 @@ describe("events dispatch consumer", () => {
     );
   });
 
-  it("records each session's streamed size and assembly time, and the read time without assembly", async () => {
+  it("records each session's streamed observations and assembly time, and the read time without assembly", async () => {
     vi.useFakeTimers({ toFake: ["performance"] });
     onTestFinished(() => {
       vi.useRealTimers();
@@ -502,7 +502,6 @@ describe("events dispatch consumer", () => {
     const rows = vi
       .mocked(getEventsDispatchSessionEventStream)
       .getMockImplementation()!;
-    let firstBytes = 0;
     vi.mocked(getEventsDispatchSessionEventStream).mockImplementation(
       async function* (sessions) {
         for await (const row of rows(sessions)) {
@@ -513,9 +512,7 @@ describe("events dispatch consumer", () => {
             row.session_id === "oversized"
               ? "x".repeat(TRANSCRIPT_MAX_CHARACTERS + 1)
               : row.input;
-          if (row.session_id === "first")
-            firstBytes = Buffer.byteLength(input) + "search{}".length;
-          yield { ...row, input, tool_definitions: { search: "{}" } };
+          yield { ...row, input };
         }
       },
     );
@@ -542,12 +539,6 @@ describe("events dispatch consumer", () => {
         )
         .map(([, value]) => value);
     expect(values("observations")).toEqual([1, crowdedRows, 1]);
-    const sessionBytes = values("payload_bytes", { scope: "session" });
-    expect(sessionBytes[0]).toBe(firstBytes);
-    expect(sessionBytes[1]).toBeGreaterThan(crowdedRows * "search{}".length);
-    expect(values("payload_bytes", { scope: "job" })).toEqual([
-      sessionBytes.reduce((sum, bytes) => sum! + bytes!, 0),
-    ]);
     expect(values("assembly_duration_ms")).toEqual([40, 40]);
     // One millisecond per row; the first session's assembly ran inside the read.
     expect(values("read_duration_ms", { query: "payload" })).toEqual([

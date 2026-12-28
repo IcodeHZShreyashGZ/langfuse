@@ -18,10 +18,7 @@ import {
   REDIS_BATCH_SIZE,
   RESTORE_RECORDING_SCRIPT,
 } from "../readiness";
-import {
-  toTraceEventObservation,
-  traceEventPayloadBytes,
-} from "../trace/events";
+import { toTraceEventObservation } from "../trace/events";
 import { sessionDispatchConfig } from "./config";
 import { sessionMaps } from "./recording";
 import {
@@ -63,17 +60,6 @@ const inputStorage = createTranscriptStorage();
 
 const sessionKey = (projectId: string, sessionId: string) =>
   JSON.stringify([projectId, sessionId]);
-
-/** Payload size of a row plus its tool columns, which the Redis estimate also counts. */
-const sessionEventPayloadBytes = (row: EventsDispatchEventRow) =>
-  [
-    ...Object.entries(row.tool_definitions).flat(),
-    ...row.tool_calls,
-    ...row.tool_call_names,
-  ].reduce(
-    (bytes, value) => bytes + Buffer.byteLength(value),
-    traceEventPayloadBytes(row),
-  );
 
 /** Keeps sessions with an active recorded rule; the rest end here, before ClickHouse. */
 async function selectSessions(sessions: DispatchSession[]) {
@@ -248,25 +234,17 @@ async function readSessions(
     ]),
   );
   const tasks: Promise<void>[] = [];
-  let jobPayloadBytes = 0;
   let assemblyMs = 0;
   const start = (
     key: string,
     rows: EventsDispatchEventRow[],
     observationCount: number,
-    payloadBytes: number,
   ) => {
     const entry = unstarted.get(key)!;
     unstarted.delete(key);
-    jobPayloadBytes += payloadBytes;
     recordDistribution(
       "langfuse.session_dispatch.observations",
       observationCount,
-    );
-    recordDistribution(
-      "langfuse.session_dispatch.payload_bytes",
-      payloadBytes,
-      { scope: "session" },
     );
     if (observationCount > sessionDispatchConfig.maxSessionRows) {
       outcomes.push({ outcome: "too_large", reason: "too_many_observations" });
@@ -286,7 +264,6 @@ async function readSessions(
     let current: EventsDispatchEventRow[] = [];
     let currentKey: string | undefined;
     let observationCount = 0;
-    let payloadBytes = 0;
     for await (const row of getEventsDispatchSessionEventStream(
       entries.map(({ session }) => session),
       {
@@ -296,27 +273,19 @@ async function readSessions(
     )) {
       const key = sessionKey(row.project_id, row.session_id);
       if (currentKey !== undefined && key !== currentKey) {
-        start(currentKey, current, observationCount, payloadBytes);
+        start(currentKey, current, observationCount);
         current = [];
         observationCount = 0;
-        payloadBytes = 0;
       }
       currentKey = key;
       observationCount++;
-      payloadBytes += sessionEventPayloadBytes(row);
       // The read cannot skip one session, so rows past the limit are counted but not collected.
       if (observationCount > sessionDispatchConfig.maxSessionRows) current = [];
       else current.push(row);
     }
     // Reaching EOF completes the last session; a failed stream must not dispatch it.
-    if (currentKey !== undefined)
-      start(currentKey, current, observationCount, payloadBytes);
+    if (currentKey !== undefined) start(currentKey, current, observationCount);
     failed = false;
-    recordDistribution(
-      "langfuse.session_dispatch.payload_bytes",
-      jobPayloadBytes,
-      { scope: "job" },
-    );
   } finally {
     // Sessions assembled between rows blocked the read; the last one assembles after it.
     recordDistribution(
