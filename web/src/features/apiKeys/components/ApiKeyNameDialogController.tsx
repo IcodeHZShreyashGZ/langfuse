@@ -16,7 +16,12 @@ export function ApiKeyNameDialogController({
   const utils = api.useUtils();
   const instance = useRef(0);
   const updateApiKey = api.apiKeys.update.useMutation({
-    onSuccess: () => utils.apiKeys.invalidate(),
+    onSuccess: () =>
+      Promise.all([
+        utils.apiKeys.invalidate(),
+        utils.projectApiKeys.invalidate(),
+        utils.organizationApiKeys.invalidate(),
+      ]),
   });
 
   return (

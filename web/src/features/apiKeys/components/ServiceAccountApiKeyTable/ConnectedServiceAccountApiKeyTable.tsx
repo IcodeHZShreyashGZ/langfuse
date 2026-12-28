@@ -65,7 +65,12 @@ export function ConnectedServiceAccountApiKeyTable({
   const tableData = useTableData(apiKeys, orgName);
 
   const deleteApiKey = api.apiKeys.delete.useMutation({
-    onSuccess: () => utils.apiKeys.invalidate(),
+    onSuccess: () =>
+      Promise.all([
+        utils.apiKeys.invalidate(),
+        utils.projectApiKeys.invalidate(),
+        utils.organizationApiKeys.invalidate(),
+      ]),
   });
   const onViewPermissions = useCallback(
     (permissions: ViewedPermissions) => setViewedPermissions(permissions),

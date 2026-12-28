@@ -20,10 +20,29 @@ export function ApiKeysSettings({
     organizationId: organization.id,
     scope: "organization:CRUD_apiKeys",
   });
-  const [filter, setFilter] = useState<FilterState>([]);
-  const [searchQuery, setSearchQuery] = useState<string | null>(null);
 
   if (!hasAccess) return <AccessDenied />;
+
+  // Remount per organization so search, filters, sort and pages never carry over.
+  return (
+    <OrganizationApiKeys
+      key={organization.id}
+      organization={organization}
+      hasWriteAccess={hasAccess}
+    />
+  );
+}
+
+/** OrganizationApiKeys holds one organization's search and lists its API keys */
+function OrganizationApiKeys({
+  organization,
+  hasWriteAccess,
+}: {
+  organization: { id: string; name: string };
+  hasWriteAccess: boolean;
+}) {
+  const [filter, setFilter] = useState<FilterState>([]);
+  const [searchQuery, setSearchQuery] = useState<string | null>(null);
 
   return (
     <div className="flex flex-col gap-6">
@@ -37,7 +56,6 @@ export function ApiKeysSettings({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 flex-1">
           <TableSearchBar
-            key={organization.id}
             tableName="api-keys"
             registry={apiKeySearchRegistry}
             filterState={filter}
@@ -59,14 +77,12 @@ export function ApiKeysSettings({
             project.
           </span>
         </div>
-        {/* Remount per organization so filters, sort and pages never carry over. */}
         <ConnectedServiceAccountApiKeyTable
-          key={organization.id}
           orgId={organization.id}
           orgName={organization.name}
           filter={filter}
           searchQuery={searchQuery}
-          hasWriteAccess={hasAccess}
+          hasWriteAccess={hasWriteAccess}
         />
       </section>
     </div>
