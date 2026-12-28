@@ -28,7 +28,6 @@ import { WorkerManager } from "./queues/workerManager";
 import {
   CoreDataS3ExportQueue,
   DataRetentionQueue,
-  MeteringDataPostgresExportQueue,
   PostHogIntegrationQueue,
   MixpanelIntegrationQueue,
   QueueName,
@@ -67,8 +66,11 @@ import { experimentCreateQueueProcessor } from "./queues/experimentQueue";
 import { traceDeleteProcessor } from "./queues/traceDelete";
 import { topicsTraceQueueProcessorBuilder } from "./queues/topicsTraceQueue";
 import { eventsDispatchQueueProcessor } from "./queues/eventsDispatchQueue";
-import { TraceDispatcher } from "./features/traceDispatch/traceDispatcher";
-import { TraceDispatchMetricsRunner } from "./features/traceDispatch/TraceDispatchMetricsRunner";
+import { TraceDispatcher } from "./features/eventsDispatch/trace/dispatcher";
+import { TraceDispatchMetricsRunner } from "./features/eventsDispatch/trace/metricsRunner";
+import { SessionDispatcher } from "./features/eventsDispatch/session/dispatcher";
+import { SessionDispatchMetricsRunner } from "./features/eventsDispatch/session/metricsRunner";
+import { isSessionDispatchEnabled } from "./features/eventsDispatch/session/config";
 import { projectDeleteProcessor } from "./queues/projectDelete";
 import {
   postHogIntegrationProcessingProcessor,
@@ -84,7 +86,6 @@ import {
   blobStorageIntegrationProcessor,
 } from "./queues/blobStorageIntegrationQueue";
 import { coreDataS3ExportProcessor } from "./queues/coreDataS3ExportQueue";
-import { meteringDataPostgresExportProcessor } from "./ee/meteringDataPostgresExport/handleMeteringDataPostgresExportJob";
 import {
   dataRetentionProcessingProcessor,
   dataRetentionProcessor,
@@ -120,7 +121,10 @@ import { TraceDeleteBatchActionRunner } from "./features/trace-delete-batch-acti
 import { InAppAgentIntegrityRunner } from "./features/in-app-agent-integrity-runner";
 import { HaloAutomationScheduler } from "./features/in-app-agent/automationScheduler";
 import { InAppAgentDlqRetryRunner } from "./features/in-app-agent-dlq-retry-runner";
-import { topicsUpdateQueueProcessor } from "./queues/topicsQueue";
+import {
+  topicsUpdateQueueProcessor,
+  topicsWindowAssignmentQueueProcessor,
+} from "./queues/topicsQueue";
 import { topicsSetupQueueProcessor } from "./queues/topicsSetupQueue";
 import { TopicsNightlyRefitRunner } from "./features/topics/nightlyRefit";
 import {
@@ -184,6 +188,17 @@ if (eventsDispatchConsumerEnabled) {
   traceDispatchMetricsRunner.start();
 }
 
+// Session batches go to the same queue; the dispatcher waits for an allowlisted project.
+export let sessionDispatcher: SessionDispatcher | null = null;
+export let sessionDispatchMetricsRunner: SessionDispatchMetricsRunner | null =
+  null;
+if (eventsDispatchConsumerEnabled && isSessionDispatchEnabled()) {
+  sessionDispatcher = new SessionDispatcher();
+  sessionDispatcher.start();
+  sessionDispatchMetricsRunner = new SessionDispatchMetricsRunner();
+  sessionDispatchMetricsRunner.start();
+}
+
 if (env.QUEUE_CONSUMER_TRACE_UPSERT_QUEUE_IS_ENABLED === "true") {
   // Register workers for all trace upsert queue shards
   const traceUpsertShardNames = TraceUpsertQueue.getShardNames();
@@ -219,22 +234,6 @@ if (env.LANGFUSE_S3_CORE_DATA_EXPORT_IS_ENABLED === "true") {
   WorkerManager.register(
     QueueName.CoreDataS3ExportQueue,
     coreDataS3ExportProcessor,
-  );
-}
-
-if (env.LANGFUSE_POSTGRES_METERING_DATA_EXPORT_IS_ENABLED === "true") {
-  // Instantiate the queue to trigger scheduled jobs
-  MeteringDataPostgresExportQueue.getInstance();
-  WorkerManager.register(
-    QueueName.MeteringDataPostgresExportQueue,
-    meteringDataPostgresExportProcessor,
-    {
-      limiter: {
-        // Process at most `max` jobs per 30 seconds
-        max: 1,
-        duration: 30_000,
-      },
-    },
   );
 }
 
@@ -508,6 +507,14 @@ if (env.QUEUE_CONSUMER_TOPICS_UPDATE_QUEUE_IS_ENABLED === "true") {
   });
   topicsNightlyRefitRunner = new TopicsNightlyRefitRunner();
   topicsNightlyRefitRunner.start();
+}
+
+if (env.QUEUE_CONSUMER_TOPIC_ASSIGNMENT_QUEUE_IS_ENABLED === "true") {
+  WorkerManager.register(
+    QueueName.TopicsWindowAssignment,
+    topicsWindowAssignmentQueueProcessor,
+    { concurrency: 1 },
+  );
 }
 
 if (

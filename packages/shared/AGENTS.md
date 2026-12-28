@@ -36,7 +36,7 @@
 - Eval-rule caches: `src/server/evalJobConfigCache.ts` keeps observation/experiment
   absence (`eventBased`) separate from transcript absence (`traceTranscriptBased`).
   Invalidate through `invalidateProjectEvalConfigCaches` after rule or assignment changes.
-- Trace evals gate: `src/server/evals/traceEvalsProcessingGate.ts` holds the cached "has an active judge rule" lookup, which fails closed like the Topics gate. It is a parallel copy of the Topics processing gate and shares no state with it; `invalidateProjectEvalConfigCaches` clears the lookup. Trace evals have no deployment gate: Langfuse Cloud and self-hosted run them alike.
+- Trace evals gate: `src/server/evals/traceEvalsProcessingGate.ts` holds the cached "has an active judge rule" lookup, which fails closed like the Topics gate. The trace evals, session evals and Topics gates are built on `src/server/evals/createProcessingGate.ts` (Redis cache, lookup timeout, last known fallback) and share no state; `invalidateProjectEvalConfigCaches` clears each lookup. Trace evals have no deployment gate: Langfuse Cloud and self-hosted run them alike.
 - Session evals gate: `isSessionEvalsProjectEnabled` checks the Langfuse Cloud project allowlist (`LANGFUSE_SESSION_EVALS_ENABLED_PROJECT_IDS`); self-hosted deployments fail closed. Web stamps it on each session project as `sessionEvalsEnabled`.
 - Transcript assembly: pass the enriched result of `orderObservations` into
   `assembleTranscript`. `currentTurn.nestingLevel` uses the first contributing
@@ -55,12 +55,15 @@
 - Repository layer: `src/server/repositories/*`
 - Audit snapshots and replay: `src/server/repositories/auditLogs.ts`; `getAuditLogResourceRefs` derives bulk trace refs from the persisted snapshot for live staging and backfill.
 - Billing ledger: the append-only `billable_events` table (ClickHouse migration `0057_create_billable_events`, with its materialized views; the Topics facet summary view is `0061`) read via `src/server/repositories/billable-events.ts`. Keep it out of every delete, retention and cleaner path.
+- Cloud usage reporting uses `CloudUsageMeteringQueue` in
+  `src/server/redis/cloudUsageMeteringQueue.ts`. The daily core data export
+  uses its own queue and can be disabled independently of billing.
 - Queue payload schemas: `src/server/queues.ts`. `EvalJobExecutionEventSchema`
   is a union on `type`. Observation jobs carry `observationS3Path`.
   Trace-transcript jobs carry `traceId`, `revision`, and `transcriptS3Path`
   (the object key returned when the envelope was stored). Session-transcript
   jobs carry `sessionId` instead of `traceId`; nothing enqueues them yet, and
-  the worker fails them as unrecoverable.
+  the worker scores them on the session (`traceId` null).
   `BlobStorageIntegrationProcessingQueue` jobs are a union on `name`: project
   exports and organization audit log exports share the queue.
 - Queue helpers: `src/server/redis/*`
@@ -113,7 +116,7 @@
 ## Export Entry Points
 
 - `@langfuse/shared/topics`: client-safe Topics contracts and configuration schemas in `src/topics`.
-- `@langfuse/shared/topics/server`: persistence, model setup, queues and execution progress in `src/server/topics`. Before changing processing, storage or costs, read the [Topics worker guide](../../worker/src/features/topics/README.md).
+- `@langfuse/shared/topics/server`: persistence, model setup, queues and execution progress in `src/server/topics`. `queue.ts` enqueues refits and window assignment; their payloads are in `src/server/queues.ts`. Before changing processing, storage or costs, read the [Topics worker guide](../../worker/src/features/topics/README.md).
   - Save models, the first Topics rule and trace idle time through `setup.ts`; refresh readiness and processing caches only after the transaction commits. A project has up to five rules (`slices.ts`); analyses are one-off clustering runs over a tracing filter and never change a rule's map.
   - Check Topics management revisions under the same transaction lock as the write in `postgres.ts` or `execution-store.ts`. Pass the authenticated API key id for API-initiated snapshots, never a user id from the request.
   - Model saves preserve automatic-processing state. Use `setTopicsAutomaticProcessing` to toggle it or change rule sampling.
