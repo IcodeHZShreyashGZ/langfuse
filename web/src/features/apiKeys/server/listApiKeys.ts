@@ -22,7 +22,7 @@ import {
 } from "@langfuse/shared/rbac";
 
 import { apiKeyRoleDisplay } from "@/src/features/apiKey/fns/apiKeyRoleDisplay";
-import { apiKeyFilterColumns } from "@/src/features/apiKeys/apiKeyFilterColumns";
+import { apiKeyFilterColumns } from "@/src/features/apiKeys/constants/apiKeyFilterColumns";
 import { excludeGatewayApiKeys } from "@/src/features/ai-gateway/server/apiKey/excludeGatewayApiKeys";
 import { type ServerContext } from "@/src/features/context/server";
 import { hasAccess } from "@/src/features/rbac/utils/checkAccess";
@@ -104,6 +104,8 @@ const apiKeyRoles = getSystemRoles({ principal: "apiKey" });
 const allActions: Action[] = [...allOrganizationActions, ...allProjectActions];
 
 const organizationActions = new Set<Action>(allOrganizationActions);
+
+const negatedOperators = new Set<string>(["does not contain", "none of"]);
 
 /** ListApiKeysSchema is one sorted, zero-based page of an org's keys in the given scopes */
 export const ListApiKeysSchema = z.object({
@@ -281,12 +283,21 @@ function findColumn(condition: FilterCondition): ColumnDefinition {
   if (!column) {
     throw new InvalidRequestError(`Invalid filter column: ${condition.column}`);
   }
-  if (column.type !== condition.type) {
+  if (!takesFilterType(column, condition)) {
     throw new InvalidRequestError(
       `Invalid ${condition.type} filter on column: ${column.id}`,
     );
   }
   return column;
+}
+
+/** takesFilterType reports whether the column takes the condition's type, exact values included on text columns */
+function takesFilterType(
+  column: ColumnDefinition,
+  condition: FilterCondition,
+): boolean {
+  if (column.type === condition.type) return true;
+  return column.type === "string" && condition.type === "stringOptions";
 }
 
 /** permissionConditionToSql matches keys whose role is named, or grants an action named, by any of the values */
@@ -348,7 +359,7 @@ function userConditionToSql(
     columnConditionToSql(condition, { ...column, internal: boundUserName }),
   ];
   // a negated match must hold for both names
-  if (condition.operator === "does not contain") {
+  if (negatedOperators.has(condition.operator)) {
     return Prisma.sql`(${Prisma.join(names, " AND ")})`;
   }
   return Prisma.sql`(${Prisma.join(names, " OR ")})`;
