@@ -155,7 +155,11 @@ function toRow(
     owner: toOwner(apiKey),
     ownerId: apiKey.user?.id,
     isOwn,
-    limit: ownerLimit(apiKey.ownerActions, isOwn, apiKey.user?.name),
+    limit: ownerLimit(
+      apiKey.ownerActions,
+      isOwn,
+      apiKey.user?.name || apiKey.user?.email,
+    ),
     expiresAt: apiKey.expiresAt,
     createdAt: apiKey.createdAt,
   };
