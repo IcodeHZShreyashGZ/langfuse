@@ -296,7 +296,8 @@ const HIDDEN_POSITION: OpaqueColumn = {
  *   `resolving`, then the left-most relation with the column; a relation
  *   whose columns are opaque stops the search, as it might have it;
  * - a select, qualified: the relation of that name, else an alias of that
- *   name, whose tuple element or subcolumn the name reads.
+ *   name (unless it is `compilingAlias`), whose tuple element or subcolumn
+ *   the name reads.
  *
  * @param resolving aliases (their AliasNode or ARRAY JOIN item) the caller is
  *   expanding, so `select a as b, b as a` reads the relation's `a` instead of
@@ -333,7 +334,10 @@ function resolveQualified(
 ): Resolution | undefined {
   const relation = findRelation(scope.select, qualifier);
   if (relation) return { ...relationColumn(relation, column, scope), scope };
-  const alias = aliasNamed(scope.select, qualifier);
+  const alias =
+    scope.compilingAlias === qualifier
+      ? undefined
+      : aliasNamed(scope.select, qualifier);
   return alias && { ...alias, scope, useSite };
 }
 
@@ -642,40 +646,9 @@ export function innermostScope(frame: Frame | undefined): Scope | undefined {
   return undefined;
 }
 
-/** Whether a lambda anywhere around `frame` has a parameter `name`. */
-export function isLambdaParamInScope(
-  name: string,
-  frame: Frame | undefined,
-): boolean {
-  for (let f: Frame | undefined = frame; f; f = f.parent) {
-    if (f.kind === "lambda" && f.params.includes(name)) return true;
-  }
-  return false;
-}
-
-/** Whether a select anywhere around `frame` has a FROM/JOIN relation that a qualifier `name` reads. */
-export function isRelationInScope(
-  name: string,
-  frame: Frame | undefined,
-): boolean {
-  for (let f: Frame | undefined = frame; f; f = f.parent) {
-    if (f.kind === "select" && findRelation(f.select, name)) return true;
-  }
-  return false;
-}
-
 /** FROM items plus JOINs of `scope`, subqueries and CTE reads included; none for a CTE body frame. */
 export function relationCount(scope: Scope): number {
   return scope.kind === "select" ? selectRelations(scope.select).length : 0;
-}
-
-/** Whether `name` is a select-list or ARRAY JOIN alias of `scope`, outside its own expression. */
-export function hasAlias(scope: Scope, name: string): boolean {
-  return (
-    scope.kind === "select" &&
-    scope.compilingAlias !== name &&
-    aliasNamed(scope.select, name) !== undefined
-  );
 }
 
 /**

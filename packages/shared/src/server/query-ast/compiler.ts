@@ -65,10 +65,7 @@ import {
   assertRelationsResolve,
   columnReference,
   cteBodyFrame,
-  hasAlias,
   innermostScope,
-  isLambdaParamInScope,
-  isRelationInScope,
   lambdaFrame,
   nestedSelectFrame,
   relationCount,
@@ -302,6 +299,25 @@ function qualifierOf(table: TableNode): string {
   return table.table.schema?.name ?? table.table.identifier.name;
 }
 
+/** Whether a name resolved to a lambda parameter or an alias of `scope`. */
+function isLambdaParamOrAliasOf(found: Resolution, scope: Scope): boolean {
+  if (found.kind === "lambdaParam") return true;
+  return (
+    (found.kind === "alias" || found.kind === "arrayJoinAlias") &&
+    found.scope === scope
+  );
+}
+
+/** Whether a qualifier resolved to a FROM/JOIN relation of some select. */
+function isRelationRead(found: Resolution): boolean {
+  return (
+    found.kind !== "unresolved" &&
+    found.kind !== "lambdaParam" &&
+    found.kind !== "alias" &&
+    found.kind !== "arrayJoinAlias"
+  );
+}
+
 /** `asc` / `desc`, as Kysely builds the direction of `orderBy("t.x", "desc")`. */
 function isRawDirection(node: OperationNode): boolean {
   if (!RawNode.is(node) || node.parameters.length > 0) return false;
@@ -516,7 +532,10 @@ export class ClickHouseQueryCompiler extends DefaultQueryCompiler {
       ColumnNode.is(node.column) &&
       TUPLE_INDEX.test(node.column.column.name)
     ) {
-      this.assertQualifierResolves(qualifierOf(node.table));
+      this.assertQualifierResolves(
+        qualifierOf(node.table),
+        node.column.column.name,
+      );
       this.visitNode(node.table);
       this.append(`.${node.column.column.name}`);
       return;
@@ -525,7 +544,10 @@ export class ClickHouseQueryCompiler extends DefaultQueryCompiler {
       super.visitReference(node);
       return;
     }
-    this.assertQualifierResolves(qualifierOf(node.table));
+    this.assertQualifierResolves(
+      qualifierOf(node.table),
+      ColumnNode.is(node.column) ? node.column.column.name : "*",
+    );
     this.visitNode(node.table);
     this.append(".");
     this.visitingQualifiedColumn = true;
@@ -539,8 +561,9 @@ export class ClickHouseQueryCompiler extends DefaultQueryCompiler {
   /**
    * ClickHouse binds an unqualified column of a SELECT with several relations
    * to the left-most one that has it, without an ambiguity error. There, a
-   * bare name must be an enclosing lambda's parameter or an output alias of
-   * that SELECT, ARRAY JOIN aliases included; anything else throws. An alias
+   * bare name must resolve to a lambda parameter or to an output alias of
+   * that SELECT, ARRAY JOIN aliases included; anything else throws, also a
+   * name a relation has that an enclosing lambda's parameter shares. An alias
    * read inside its own expression reads the relations, so
    * `max(timestamp) AS timestamp` and `ARRAY JOIN tags AS tags` throw too.
    * Each SELECT is checked against its own relations: a single-relation
@@ -590,7 +613,8 @@ export class ClickHouseQueryCompiler extends DefaultQueryCompiler {
   private assertBareNameResolves(name: string): void {
     const scope = innermostScope(this.frame);
     if (!scope || relationCount(scope) <= 1) return;
-    if (this.resolvesToLambdaOrAlias(name, scope)) return;
+    const found = resolveColumn(name, undefined, this.frame);
+    if (isLambdaParamOrAliasOf(found, scope)) return;
     throw new QueryCompileError(
       `Column "${name}" is unqualified in a SELECT that reads ${relationCount(scope)} relations; ClickHouse would bind it to the left-most relation that has it. Qualify it with its relation's alias, e.g. "<alias>.${name}".`,
     );
@@ -603,11 +627,11 @@ export class ClickHouseQueryCompiler extends DefaultQueryCompiler {
    * reads that from its relation, so `q` must be one of its registry columns;
    * with several, ClickHouse reads it from the left-most relation that has `q`.
    */
-  private assertQualifierResolves(qualifier: string): void {
+  private assertQualifierResolves(qualifier: string, column: string): void {
     const scope = innermostScope(this.frame);
     if (!scope || relationCount(scope) === 0) return;
-    if (isRelationInScope(qualifier, this.frame)) return;
-    if (this.resolvesToLambdaOrAlias(qualifier, scope)) return;
+    const found = resolveColumn(column, qualifier, this.frame);
+    if (isRelationRead(found) || isLambdaParamOrAliasOf(found, scope)) return;
     if (relationCount(scope) === 1) {
       if (relationHasColumn(scope, qualifier)) return;
       throw new QueryCompileError(
@@ -617,10 +641,6 @@ export class ClickHouseQueryCompiler extends DefaultQueryCompiler {
     throw new QueryCompileError(
       `Qualifier "${qualifier}" names no relation of a SELECT that reads ${relationCount(scope)} relations; as a column, ClickHouse would read it from the left-most relation that has it. Qualify it with its relation's alias, e.g. "<alias>.${qualifier}".`,
     );
-  }
-
-  private resolvesToLambdaOrAlias(name: string, scope: Scope): boolean {
-    return isLambdaParamInScope(name, this.frame) || hasAlias(scope, name);
   }
 
   /**

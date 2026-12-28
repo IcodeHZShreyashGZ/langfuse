@@ -1415,6 +1415,11 @@ describe("bare columns in a SELECT with several relations", () => {
       /Qualifier "metadata" names no relation/,
     ],
     [
+      "a select alias's tuple element read inside its own expression",
+      () => tracesWithScores().select(sql.ref("k.1").as("k")),
+      /Qualifier "k" names no relation/,
+    ],
+    [
       "an unqualified grouping set key",
       () =>
         tracesWithScores()
@@ -1422,6 +1427,21 @@ describe("bare columns in a SELECT with several relations", () => {
           .groupBy((eb) => [
             groupingSets([[eb.ref("t.id"), eb.ref("name")], [eb.ref("t.id")]]),
           ]),
+      /Column "name" is unqualified/,
+    ],
+    [
+      "an unqualified column named like an enclosing lambda's parameter",
+      () =>
+        db
+          .selectFrom("traces as o")
+          .$call(withoutDedup(["traces"], TEST_FIXTURE_REASON))
+          .select((eb) =>
+            arrayMap(
+              (name) => eb(name, "in", tracesWithScores().select("name")),
+              [eb.ref("o.tags")],
+              { params: ["name"] },
+            ).as("hits"),
+          ),
       /Column "name" is unqualified/,
     ],
   ])("rejects %s", (_, build, error) => {

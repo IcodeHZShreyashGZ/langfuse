@@ -21,10 +21,7 @@ import {
   assertRelationsResolve,
   columnReference,
   cteBodyFrame,
-  hasAlias,
   innermostScope,
-  isLambdaParamInScope,
-  isRelationInScope,
   lambdaFrame,
   relationCount,
   relationHasColumn,
@@ -443,21 +440,9 @@ describe("frame queries", () => {
     expect(innermostScope(undefined)).toBeUndefined();
   });
 
-  it("finds a lambda parameter or a relation name anywhere around a frame", () => {
-    expect(isLambdaParamInScope("x", inner)).toBe(true);
-    expect(isLambdaParamInScope("y", inner)).toBe(false);
-    expect(isRelationInScope("s", inner)).toBe(true);
-    expect(isRelationInScope("traces", inner)).toBe(true);
-    expect(isRelationInScope("q", inner)).toBe(false);
-  });
-
-  it("counts relations, aliases and relation columns of one scope only", () => {
+  it("counts relations and relation columns of one scope only", () => {
     expect(relationCount(select)).toBe(2);
     expect(relationCount(cteBodyFrame(select))).toBe(0);
-    expect(hasAlias(select, "n")).toBe(true);
-    expect(hasAlias({ ...select, compilingAlias: "n" }, "n")).toBe(false);
-    expect(hasAlias(inner, "n")).toBe(false);
-    expect(hasAlias(cteBodyFrame(select), "n")).toBe(false);
     expect(relationHasColumn(select, "value")).toBe(true);
     expect(relationHasColumn(inner, "value")).toBe(false);
     expect(relationHasColumn(cteBodyFrame(select), "value")).toBe(false);
