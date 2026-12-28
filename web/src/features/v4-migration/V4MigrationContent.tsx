@@ -35,7 +35,10 @@ import {
 } from "@/src/features/v4-migration/migrationData";
 import { useReadPath } from "@/src/features/events/hooks/useReadPath";
 import { V4PreviewToggleRow } from "@/src/features/events/components/V4SidebarToggle";
-import { useQueryProjectOrOrganization } from "@/src/features/projects/hooks";
+import {
+  useProject,
+  useQueryProjectOrOrganization,
+} from "@/src/features/projects/hooks";
 import {
   useEvalUpgradeAssistantPlan,
   V4_CODING_AGENT_PROMPT,
@@ -385,7 +388,7 @@ export function V4MigrationAgentUpgradeSection({
     generatedKeys?.projectId === projectId ? generatedKeys : null;
 
   const utils = api.useUtils();
-  const orgId = useQueryProjectOrOrganization().organization?.id;
+  const orgId = useProject(projectId ?? null).organization?.id;
   const mutCreateProjectApiKey = api.apiKeys.create.useMutation({
     onSuccess: () => utils.apiKeys.invalidate(),
   });

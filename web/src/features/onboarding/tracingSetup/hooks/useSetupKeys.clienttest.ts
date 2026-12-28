@@ -51,7 +51,7 @@ vi.mock("next-auth/react", () => ({
 }));
 
 vi.mock("@/src/features/projects/hooks", () => ({
-  useQueryProject: () => ({ organization: { id: "org-1" } }),
+  useProject: () => ({ organization: { id: "org-1" } }),
 }));
 
 vi.mock("@/src/features/rbac/utils/checkProjectAccess", () => ({

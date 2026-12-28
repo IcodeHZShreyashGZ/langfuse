@@ -28,15 +28,25 @@ export function useApiKeyListPage({
     `${pageSizeKey}_${orgId}_pageSize`,
     `${orgId}\0${searchQuery}\0${JSON.stringify(filter)}`,
   );
-  const apiKeys = api.apiKeys.list.useQuery({
-    orgId,
-    scopes,
-    filter,
-    searchQuery,
-    orderBy: toListOrderBy(orderBy),
-    page: pagination.state.pageIndex,
-    limit: pagination.state.pageSize,
-  });
+  const apiKeys = api.apiKeys.list.useQuery(
+    {
+      orgId,
+      scopes,
+      filter,
+      searchQuery,
+      orderBy: toListOrderBy(orderBy),
+      page: pagination.state.pageIndex,
+      limit: pagination.state.pageSize,
+    },
+    { meta: { silentAllErrors: true } },
+  );
+  const lastPage = lastPageIndex(
+    apiKeys.data?.totalCount,
+    pagination.state.pageSize,
+  );
+  if (lastPage !== null && pagination.state.pageIndex > lastPage) {
+    pagination.onChange({ ...pagination.state, pageIndex: lastPage });
+  }
 
   return { apiKeys, orderBy, setOrderBy, pagination };
 }
@@ -58,6 +68,12 @@ function usePagination(storageKey: string, filterKey: string) {
       setPageSize(state.pageSize);
     },
   };
+}
+
+/** lastPageIndex is the last page that holds keys, once the total is known */
+function lastPageIndex(totalCount: number | undefined, pageSize: number) {
+  if (totalCount === undefined) return null;
+  return Math.max(0, Math.ceil(totalCount / pageSize) - 1);
 }
 
 /** toListOrderBy keeps a sort on a column the list can sort by */
