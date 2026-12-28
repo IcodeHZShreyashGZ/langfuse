@@ -1420,6 +1420,30 @@ describe("bare columns in a SELECT with several relations", () => {
       /Qualifier "k" names no relation/,
     ],
     [
+      "an enclosing select's alias",
+      () =>
+        db
+          .selectFrom("traces as o")
+          .$call(withoutDedup(["traces"], TEST_FIXTURE_REASON))
+          .select((eb) => [
+            eb.ref("o.name").as("n"),
+            tracesWithScores().select(sql.ref("n").as("x")).as("y"),
+          ]),
+      /Column "n" is unqualified/,
+    ],
+    [
+      "a tuple element of an enclosing select's alias",
+      () =>
+        db
+          .selectFrom("traces as o")
+          .$call(withoutDedup(["traces"], TEST_FIXTURE_REASON))
+          .select((eb) => [
+            eb.ref("o.tags").as("n"),
+            tracesWithScores().select(sql.ref("n.1").as("x")).as("y"),
+          ]),
+      /Qualifier "n" names no relation/,
+    ],
+    [
       "an unqualified grouping set key",
       () =>
         tracesWithScores()
