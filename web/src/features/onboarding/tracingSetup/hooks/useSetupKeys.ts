@@ -4,7 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 import { onboardingApiKeyCreateInput } from "@/src/features/apiKey/fns/onboardingApiKey";
 import { showToast } from "@/src/features/notifications/showToast";
 import { usePostHogClientCapture } from "@/src/features/posthog-analytics/usePostHogClientCapture";
-import { useQueryProject } from "@/src/features/projects/hooks";
+import { useProject } from "@/src/features/projects/hooks";
 import { useHasProjectAccess } from "@/src/features/rbac/utils/checkProjectAccess";
 import { api, reportNonTrpcError } from "@/src/utils/api";
 import { classifyTrpcToastError } from "@/src/utils/trpcErrorClassification";
@@ -25,7 +25,7 @@ export function useSetupKeys(projectId: string): {
   const visit = useSetupVisitStore(useShallow(selectVisit(projectId)));
   const saveKeys = useSetupVisitStore((state) => state.actions.saveKeys);
   const utils = api.useUtils();
-  const orgId = useQueryProject().organization?.id;
+  const orgId = useProject(projectId).organization?.id;
   const existingInput = existingKeysInput(orgId, projectId);
   // The projects with a key on its way, per project since the page stays mounted across projects; a ref, since two
   // picks from one render both see the mutation idle.

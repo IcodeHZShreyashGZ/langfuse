@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import { useRouter } from "next/router";
 
 import { type FilterState } from "@langfuse/shared";
 
@@ -7,11 +6,11 @@ import Header from "@/src/components/layouts/header";
 import { apiKeySearchRegistry } from "@/src/features/apiKeys/apiKeySearchRegistry";
 import { CreateApiKeyButton } from "@/src/features/apiKeys/components/CreateApiKeyButton";
 import { ConnectedServiceAccountApiKeyTable } from "@/src/features/apiKeys/components/ServiceAccountApiKeyTable/ConnectedServiceAccountApiKeyTable";
-import { type ApiKeyResource } from "@/src/features/apiKeys/fns/apiKeyRoleDisabledReason";
 import { TableSearchBar } from "@/src/features/search-bar/components/TableSearchBar";
 import { withFieldOptions } from "@/src/features/search-bar/lib/fields";
+import { type ObservedOptions } from "@/src/features/search-bar/lib/observed-options";
 
-/** ApiKeysSettings is the organization settings page for every API key the member may see, optionally narrowed to a project */
+/** ApiKeysSettings is the organization settings page for every API key the member may see */
 export function ApiKeysSettings({
   organization,
 }: {
@@ -21,8 +20,6 @@ export function ApiKeysSettings({
     projects: { id: string; name: string; deletedAt?: Date | string | null }[];
   };
 }) {
-  const projectId = useProjectIdParam();
-
   return (
     <div className="flex flex-col gap-6">
       <Header
@@ -32,33 +29,28 @@ export function ApiKeysSettings({
           href: "https://langfuse.com/docs/api#authentication",
         }}
       />
-      {/* Remount per organization and project link so search, filters, sort and pages never carry over. */}
+      {/* Remount per organization so search, filters, sort and pages never carry over. */}
       <ApiKeysSettingsContent
-        key={`${organization.id}:${projectId ?? ""}`}
+        key={organization.id}
         organization={organization}
-        projectId={projectId}
       />
     </div>
   );
 }
 
-/** ApiKeysSettingsContent holds the page's search and filter, starting narrowed to projectId */
+/** ApiKeysSettingsContent holds the page's search and filter */
 function ApiKeysSettingsContent({
   organization,
-  projectId,
 }: {
   organization: {
     id: string;
     name: string;
     projects: { id: string; name: string; deletedAt?: Date | string | null }[];
   };
-  projectId: string | undefined;
 }) {
-  const [filter, setFilter] = useState<FilterState>(() =>
-    projectFilter(projectId),
-  );
+  const [filter, setFilter] = useState<FilterState>([]);
   const [searchQuery, setSearchQuery] = useState<string | null>(null);
-  const registry = useSearchRegistry(organization.projects);
+  const { registry, observed } = useProjectSearch(organization.projects);
 
   return (
     <>
@@ -69,14 +61,14 @@ function ApiKeysSettingsContent({
             registry={registry}
             filterState={filter}
             setFilterState={setFilter}
-            observed={undefined}
+            observed={observed}
             isV4={false}
             search={{ query: searchQuery, setQuery: setSearchQuery }}
           />
         </div>
         <CreateApiKeyButton
           orgId={organization.id}
-          defaultResource={defaultResource(organization.id, projectId)}
+          defaultResource={{ orgId: organization.id }}
         />
       </div>
       <section className="flex flex-col gap-2">
@@ -100,51 +92,24 @@ function ApiKeysSettingsContent({
   );
 }
 
-/** useProjectIdParam is the project an organizationApiKeysHref link narrowed the page to, if any */
-function useProjectIdParam(): string | undefined {
-  const { projectId } = useRouter().query;
-  if (typeof projectId !== "string" || projectId === "") return undefined;
-  return projectId;
-}
-
-/** useSearchRegistry lets the search bar take the organization's live projects by name */
-function useSearchRegistry(
+/** useProjectSearch lets the search bar take and suggest the organization's live projects by name */
+function useProjectSearch(
   projects: { id: string; name: string; deletedAt?: Date | string | null }[],
-) {
-  return useMemo(
-    () =>
-      withFieldOptions(
+): { registry: typeof apiKeySearchRegistry; observed: ObservedOptions } {
+  return useMemo(() => {
+    const liveProjects = projects.filter((project) => !project.deletedAt);
+    return {
+      registry: withFieldOptions(
         apiKeySearchRegistry,
         "project",
-        projects
-          .filter((project) => !project.deletedAt)
-          .map((project) => ({
-            value: project.id,
-            displayValue: project.name,
-          })),
+        liveProjects.map((project) => ({
+          value: project.id,
+          displayValue: project.name,
+        })),
       ),
-    [projects],
-  );
-}
-
-/** projectFilter narrows the list to one project, or not at all */
-function projectFilter(projectId: string | undefined): FilterState {
-  if (!projectId) return [];
-  return [
-    {
-      column: "project",
-      type: "stringOptions",
-      operator: "any of",
-      value: [projectId],
-    },
-  ];
-}
-
-/** defaultResource preselects the linked project in the create dialog, else the organization */
-function defaultResource(
-  orgId: string,
-  projectId: string | undefined,
-): ApiKeyResource {
-  if (projectId) return { projectId };
-  return { orgId };
+      observed: {
+        project: liveProjects.map((project) => ({ value: project.id })),
+      },
+    };
+  }, [projects]);
 }
