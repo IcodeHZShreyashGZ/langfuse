@@ -97,7 +97,14 @@ function ApiKeyCreateForm({
   const limit = issuedAs === "user" ? permissionLimit : undefined;
 
   const [name, setName] = useState("");
-  const [role, setRole] = useState<SystemRole>(DEFAULT_ROLE);
+  const [role, setRole] = useState<SystemRole>(() =>
+    roleAvailableFor(
+      DEFAULT_ROLE,
+      roleScope(issuedAs, scope),
+      resource,
+      roleDisabledReason,
+    ),
+  );
   const [expiryPreset, setExpiryPreset] =
     useState<ApiKeyExpirationPreset>("never");
   const [customExpiry, setCustomExpiry] = useState("");
@@ -112,6 +119,7 @@ function ApiKeyCreateForm({
 
   const submitDisabled =
     name.trim() === "" ||
+    roleDisabledReason?.(role, resource) !== undefined ||
     (expiryPreset === "custom" && customExpiry.trim() === "");
   const activeExpirationError = localExpirationError ?? expirationError ?? null;
 
@@ -129,13 +137,27 @@ function ApiKeyCreateForm({
   const handleIssuedAsChange = (value: ApiKeyIssuedAs) => {
     setIssuedAs(value);
     const next = issuedResource(value, userKeyOrgId, serviceResource);
-    setRole(roleOfferedFor(role, roleScope(value, resourceScope(next))));
+    setRole(
+      roleAvailableFor(
+        role,
+        roleScope(value, resourceScope(next)),
+        next,
+        roleDisabledReason,
+      ),
+    );
     onClearErrors?.();
   };
 
   const handleResourceChange = (value: ApiKeyResource) => {
     setServiceResource(value);
-    setRole(roleOfferedFor(role, roleScope(issuedAs, resourceScope(value))));
+    setRole(
+      roleAvailableFor(
+        role,
+        roleScope(issuedAs, resourceScope(value)),
+        value,
+        roleDisabledReason,
+      ),
+    );
     onClearErrors?.();
   };
 
@@ -374,13 +396,19 @@ function roleScope(
   return scope;
 }
 
-/** roleOfferedFor keeps the role when the scope offers it, else falls back to the default role. */
-function roleOfferedFor(
+/** roleAvailableFor keeps the role when the scope offers it and the resource allows it, else falls back to the default or first allowed role */
+function roleAvailableFor(
   role: SystemRole,
   scope: "project" | "organization" | "user",
+  resource: ApiKeyResource,
+  roleDisabledReason: RoleDisabledReason | undefined,
 ): SystemRole {
-  if (apiKeyRolesOfferedForScope(scope).includes(role)) return role;
-  return DEFAULT_ROLE;
+  const allowed = apiKeyRolesOfferedForScope(scope).filter(
+    (offered) => roleDisabledReason?.(offered, resource) === undefined,
+  );
+  if (allowed.includes(role)) return role;
+  if (allowed.includes(DEFAULT_ROLE)) return DEFAULT_ROLE;
+  return allowed[0] ?? DEFAULT_ROLE;
 }
 
 /** serviceDisabledReason explains why no service key can be issued. */
@@ -423,10 +451,7 @@ export type ApiKeyCreateDialogContentProps =
       formError?: string | null;
       onClearErrors?: () => void;
       /** roleDisabledReason makes a role unselectable and explains why. */
-      roleDisabledReason?: (
-        role: SystemRole,
-        resource: ApiKeyResource,
-      ) => string | undefined;
+      roleDisabledReason?: RoleDisabledReason;
       /** permissionLimit shows a user key's permissions as "N of M" under the limit. */
       permissionLimit?: PermissionLimit;
     }
@@ -444,3 +469,9 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
 
 /** ApiKeyIssuedAs is whether a key acts as the caller's user or as a service account. */
 export type ApiKeyIssuedAs = "user" | "service";
+
+/** RoleDisabledReason explains why a role can't be issued on a resource, or is undefined when it can */
+type RoleDisabledReason = (
+  role: SystemRole,
+  resource: ApiKeyResource,
+) => string | undefined;

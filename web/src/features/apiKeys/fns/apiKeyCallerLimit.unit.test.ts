@@ -1,5 +1,3 @@
-// @vitest-environment node
-
 import { createSession } from "@/src/__tests__/fixtures/session-factory";
 import { apiKeyCallerLimit } from "@/src/features/apiKeys/fns/apiKeyCallerLimit";
 import {

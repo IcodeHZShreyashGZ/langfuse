@@ -3,7 +3,11 @@ import { useId, useRef, useState, type ReactNode } from "react";
 import { Dialog } from "@/src/components/design-system/Dialog/Dialog";
 import { DialogController } from "@/src/components/design-system/DialogController/DialogController";
 import { Input } from "@/src/components/design-system/fields/Input/Input";
-import { api, reportNonTrpcError } from "@/src/utils/api";
+import {
+  api,
+  reportNonTrpcError,
+  reportTrpcErrorWithoutToast,
+} from "@/src/utils/api";
 
 /** ApiKeyNameDialogController renames an organization's API key through apiKeys.update */
 export function ApiKeyNameDialogController({
@@ -16,7 +20,13 @@ export function ApiKeyNameDialogController({
   const utils = api.useUtils();
   const instance = useRef(0);
   const updateApiKey = api.apiKeys.update.useMutation({
-    onSuccess: () => utils.apiKeys.invalidate(),
+    onSuccess: () =>
+      Promise.all([
+        utils.apiKeys.invalidate(),
+        utils.projectApiKeys.invalidate(),
+        utils.organizationApiKeys.invalidate(),
+      ]),
+    onError: (error) => reportTrpcErrorWithoutToast(error, "api-keys"),
   });
 
   return (

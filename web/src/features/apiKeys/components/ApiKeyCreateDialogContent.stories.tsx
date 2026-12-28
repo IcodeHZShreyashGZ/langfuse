@@ -168,6 +168,60 @@ export const ProjectPreselected = meta.story({
   },
 });
 
+export const DisabledRoleResetsOnResourceSwitch = meta.story({
+  name: "(Test) Switching To A Resource That Disables The Role Resets It",
+  args: {
+    type: "form",
+    resources: {
+      organization: resources.organization,
+      projects: [
+        { resource: { projectId: "project-checkout" }, label: "Checkout" },
+        { resource: { projectId: "project-billing" }, label: "Billing" },
+      ],
+    },
+    defaultResource: { projectId: "project-checkout" },
+    roleDisabledReason: (role, resource) => {
+      if (
+        role === "ADMIN" &&
+        "projectId" in resource &&
+        resource.projectId === "project-billing"
+      )
+        return "Requires project admin";
+      return undefined;
+    },
+    onSubmit: fn(),
+    isPending: false,
+  },
+  play: async ({ args, canvasElement }) => {
+    if (args.type !== "form") return;
+    const screen = within(canvasElement.ownerDocument.body);
+
+    await userEvent.click(screen.getByText("Developer"));
+    await userEvent.click(
+      await screen.findByRole("option", {
+        name: /Full access/,
+        hidden: true,
+      }),
+    );
+    await userEvent.click(screen.getByRole("combobox", { name: "Resources" }));
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Billing", hidden: true }),
+    );
+
+    await userEvent.type(screen.getByLabelText("Name"), "CI key");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Create API key" }),
+    );
+
+    await expect(args.onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resource: { projectId: "project-billing" },
+        role: "MEMBER",
+      }),
+    );
+  },
+});
+
 export const UserKey = meta.story({
   name: "(Test) Issues A User Key Without Resources",
   args: {
