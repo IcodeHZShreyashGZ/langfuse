@@ -76,6 +76,11 @@ export const organizationApiKeysRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ input, ctx }) => {
+      throwIfNoOrganizationAccess({
+        session: ctx.session,
+        organizationId: input.orgId,
+        scope: "organization:CRUD_apiKeys",
+      });
       const key = await findOrgBoundApiKey(
         ctx.prisma,
         input.orgId,
@@ -91,6 +96,11 @@ export const organizationApiKeysRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ input, ctx }) => {
+      throwIfNoOrganizationAccess({
+        session: ctx.session,
+        organizationId: input.orgId,
+        scope: "organization:CRUD_apiKeys",
+      });
       const key = await findOrgBoundApiKey(ctx.prisma, input.orgId, input.id);
       await deleteApiKey({ ctx, input: key });
       return true;
