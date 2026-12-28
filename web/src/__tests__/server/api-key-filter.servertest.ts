@@ -50,12 +50,26 @@ describe("listApiKeys search and filter", () => {
     ]);
     const byRoleId = await findKeys(keys, [permission("any of", ["ADMIN"])]);
 
-    expect(byName).toEqual(sorted([keys.orgAdmin, keys.userViewer]));
+    expect(byName).toEqual(
+      sorted([keys.orgAdmin, keys.projectAdmin, keys.userViewer]),
+    );
     expect(notByName).toEqual(sorted([keys.projectScores, keys.projectApp]));
-    expect(keyAdmins).toEqual([keys.orgAdmin]);
+    expect(keyAdmins).toEqual(sorted([keys.orgAdmin, keys.projectAdmin]));
     expect(nonScorers).toEqual([keys.userViewer]);
-    expect(mixed).toEqual(sorted([keys.orgAdmin, keys.userViewer]));
+    expect(mixed).toEqual(
+      sorted([keys.orgAdmin, keys.projectAdmin, keys.userViewer]),
+    );
     expect(byRoleId).toEqual([]);
+  });
+
+  it("matches an organization action only on keys whose role applies to the organization", async () => {
+    const orgUpdaters = await findKeys(keys, [
+      permission("any of", ["organization:update"]),
+    ]);
+    const searched = await searchKeys(keys, "organization:update");
+
+    expect(orgUpdaters).toEqual([keys.orgAdmin]);
+    expect(searched).toEqual([keys.orgAdmin]);
   });
 
   it("matches the creator's or the bound user's name", async () => {
@@ -73,7 +87,12 @@ describe("listApiKeys search and filter", () => {
 
     expect(jane).toEqual(sorted([keys.userViewer, keys.projectApp]));
     expect(notBob).toEqual(
-      sorted([keys.orgAdmin, keys.projectApp, keys.userViewer]),
+      sorted([
+        keys.orgAdmin,
+        keys.projectAdmin,
+        keys.projectApp,
+        keys.userViewer,
+      ]),
     );
   });
 
@@ -85,7 +104,9 @@ describe("listApiKeys search and filter", () => {
     expect(await searchKeys(keys, "scores ingestion")).toEqual([
       keys.projectScores,
     ]);
-    expect(await searchKeys(keys, "apiKeys:CUD")).toEqual([keys.orgAdmin]);
+    expect(await searchKeys(keys, "apiKeys:CUD")).toEqual(
+      sorted([keys.orgAdmin, keys.projectAdmin]),
+    );
     expect(await searchKeys(keys, "100%")).toEqual([]);
   });
 
@@ -112,7 +133,9 @@ describe("listApiKeys search and filter", () => {
       },
     ]);
 
-    expect(anyOf).toEqual(sorted([keys.projectScores, keys.projectApp]));
+    expect(anyOf).toEqual(
+      sorted([keys.projectScores, keys.projectAdmin, keys.projectApp]),
+    );
     expect(noneOf).toEqual(sorted([keys.orgAdmin, keys.userViewer]));
   });
 
@@ -156,6 +179,12 @@ async function createKeys() {
       role: SystemRoleId("SCORES_INGEST"),
       createdBy: UserId(bob.id),
       name: "beta key",
+    }),
+    projectAdmin: await create({
+      scope: ProjectId(projectId),
+      role: SystemRoleId("ADMIN"),
+      createdBy: "system",
+      name: "delta key",
     }),
     projectApp: await create({
       scope: ProjectId(projectId),

@@ -17,7 +17,11 @@ import { apiKeyResourceKinds } from "@/src/features/apiKey/fns/apiKeyResourceKin
 import { type AuthorizationContext } from "@/src/features/auth/policy/types";
 import { usePostHogClientCapture } from "@/src/features/posthog-analytics/usePostHogClientCapture";
 import { RolePermissionPopup } from "@/src/features/rbac/components/RolePermissionPopup";
-import { api, reportNonTrpcError } from "@/src/utils/api";
+import {
+  api,
+  reportNonTrpcError,
+  reportTrpcErrorWithoutToast,
+} from "@/src/utils/api";
 import { type RouterOutput } from "@/src/utils/types";
 import {
   ServiceAccountApiKeyTable,
@@ -54,19 +58,35 @@ export function ConnectedServiceAccountApiKeyTable({
   const [viewedPermissions, setViewedPermissions] =
     useState<ViewedPermissions | null>(null);
 
-  const apiKeys = api.apiKeys.list.useQuery({
-    orgId,
-    scopes: serviceAccountScopes,
-    filter,
-    searchQuery,
-    orderBy: toListOrderBy(orderBy),
-    page: pagination.state.pageIndex,
-    limit: pagination.state.pageSize,
-  });
+  const apiKeys = api.apiKeys.list.useQuery(
+    {
+      orgId,
+      scopes: serviceAccountScopes,
+      filter,
+      searchQuery,
+      orderBy: toListOrderBy(orderBy),
+      page: pagination.state.pageIndex,
+      limit: pagination.state.pageSize,
+    },
+    { meta: { silentAllErrors: true } },
+  );
+  const lastPage = lastPageIndex(
+    apiKeys.data?.totalCount,
+    pagination.state.pageSize,
+  );
+  if (lastPage !== null && pagination.state.pageIndex > lastPage) {
+    pagination.onChange({ ...pagination.state, pageIndex: lastPage });
+  }
   const tableData = useTableData(apiKeys, orgId, orgName);
 
   const deleteApiKey = api.apiKeys.delete.useMutation({
-    onSuccess: () => utils.apiKeys.invalidate(),
+    onSuccess: () =>
+      Promise.all([
+        utils.apiKeys.invalidate(),
+        utils.projectApiKeys.invalidate(),
+        utils.organizationApiKeys.invalidate(),
+      ]),
+    onError: (error) => reportTrpcErrorWithoutToast(error, "api-keys"),
   });
   const onViewPermissions = useCallback(
     (permissions: ViewedPermissions) => setViewedPermissions(permissions),
@@ -272,6 +292,12 @@ function toCreator(apiKey: ListedApiKey): ServiceAccountApiKeyRow["createdBy"] {
     return { name: apiKey.createdByApiKey.publicKey };
   }
   return null;
+}
+
+/** lastPageIndex is the last page that holds keys, once the total is known */
+function lastPageIndex(totalCount: number | undefined, pageSize: number) {
+  if (totalCount === undefined) return null;
+  return Math.max(0, Math.ceil(totalCount / pageSize) - 1);
 }
 
 /** apiKeyTarget is the scope a row's key is renamed or deleted under */
