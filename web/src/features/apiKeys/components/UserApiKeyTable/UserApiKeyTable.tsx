@@ -61,6 +61,7 @@ export function UserApiKeyTable({
         title: "Delete API key",
         icon: Trash,
         variant: "destructive",
+        disabled: deleteDisabledReason(apiKey),
         onClick: () => onDelete(apiKey),
       },
     ],
@@ -182,6 +183,12 @@ function ownerTooltip(apiKey: UserApiKeyRow): string {
 function editNameDisabledReason(apiKey: UserApiKeyRow) {
   if (apiKey.isOwn) return undefined;
   return { reason: "Only the key's owner can rename it" };
+}
+
+/** deleteDisabledReason blocks deleting a key whose owner is gone, since deletes are addressed by owner */
+function deleteDisabledReason(apiKey: UserApiKeyRow) {
+  if (apiKey.ownerId) return undefined;
+  return { reason: "This key's owner is no longer a member" };
 }
 
 /** UserApiKeyRow is one user API key with the user it acts as */

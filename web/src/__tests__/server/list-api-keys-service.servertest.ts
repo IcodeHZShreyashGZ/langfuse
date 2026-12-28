@@ -2,7 +2,10 @@ import { v4 as uuidv4 } from "uuid";
 
 import { type Role } from "@langfuse/shared";
 import { prisma, type SystemRole } from "@langfuse/shared/src/db";
-import { createOrgMembership } from "@langfuse/shared/memberships";
+import {
+  createOrgMembership,
+  createProjectMembership,
+} from "@langfuse/shared/memberships";
 import { createApiKey } from "@langfuse/shared/src/server";
 import {
   OrganizationId,
@@ -302,6 +305,37 @@ describe("apiKeys.list", () => {
     )?.ownerActions;
 
     expect(ownerActions).toContain("organizationSettings:read");
+    expect(ownerActions).not.toContain("organizationMembers:CUD");
+  });
+
+  it("counts project actions the owner holds through one project's role", async () => {
+    const org = await createOrgWithKeys();
+    const membership = await createOrgMembership(prisma, {
+      orgId: org.id,
+      userId: org.bob.id,
+      role: "VIEWER",
+    });
+    await createProjectMembership(prisma, {
+      orgId: org.id,
+      orgMembershipId: membership.id,
+      projectId: org.beta,
+      userId: org.bob.id,
+      role: "ADMIN",
+    });
+    const adminKey = await createKey(org.id, UserId(org.bob.id), {
+      role: "ADMIN",
+    });
+    const caller = callerFor(org.alice.id, org, { orgRole: "OWNER" });
+
+    const { apiKeys } = await caller.apiKeys.list({
+      orgId: org.id,
+      scopes: ["USER"],
+    });
+    const ownerActions = apiKeys.find(
+      (key) => key.id === adminKey,
+    )?.ownerActions;
+
+    expect(ownerActions).toContain("apiKeys:CUD");
     expect(ownerActions).not.toContain("organizationMembers:CUD");
   });
 

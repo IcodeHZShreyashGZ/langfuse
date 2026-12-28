@@ -239,7 +239,7 @@ vi.mock("@/src/features/projects/hooks", () => ({
   useProject: () => ({ organization: { id: "org-1" } }),
   useQueryProjectOrOrganization: () => ({
     organization: {
-      id: "org-1",
+      id: "route-org",
       aiFeaturesEnabled: mocks.aiFeaturesEnabled,
     },
   }),
