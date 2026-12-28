@@ -110,6 +110,48 @@ describe("listApiKeys search and filter", () => {
     expect(await searchKeys(keys, "100%")).toEqual([]);
   });
 
+  it("matches exact and grouped values on name and user", async () => {
+    const notAlpha = await findKeys(keys, [
+      {
+        column: "name",
+        type: "stringOptions",
+        operator: "none of",
+        value: ["alpha key"],
+      },
+    ]);
+    const janeOrBob = await findKeys(keys, [
+      {
+        column: "user",
+        type: "stringOptions",
+        operator: "any of",
+        value: ["Jane Doe", "Bob Roe"],
+      },
+    ]);
+    const neitherJaneNorBob = await findKeys(keys, [
+      {
+        column: "user",
+        type: "stringOptions",
+        operator: "none of",
+        value: ["Jane Doe", "Bob Roe"],
+      },
+    ]);
+
+    expect(notAlpha).toEqual(
+      sorted([
+        keys.projectAdmin,
+        keys.projectScores,
+        keys.projectApp,
+        keys.userViewer,
+      ]),
+    );
+    expect(janeOrBob).toEqual(
+      sorted([keys.projectScores, keys.projectApp, keys.userViewer]),
+    );
+    expect(neitherJaneNorBob).toEqual(
+      sorted([keys.orgAdmin, keys.projectAdmin]),
+    );
+  });
+
   it("rejects an unknown column and a filter type the column does not take", async () => {
     await expect(
       findKeys(keys, [
