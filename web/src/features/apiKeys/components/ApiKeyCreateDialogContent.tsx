@@ -85,7 +85,9 @@ function ApiKeyCreateForm({
   const resourceKinds = apiKeyResourceKinds(scope);
 
   const [name, setName] = useState("");
-  const [role, setRole] = useState<SystemRole>(DEFAULT_ROLE);
+  const [role, setRole] = useState<SystemRole>(() =>
+    roleAvailableFor(DEFAULT_ROLE, defaultResource, roleDisabledReason),
+  );
   const [expiryPreset, setExpiryPreset] =
     useState<ApiKeyExpirationPreset>("never");
   const [customExpiry, setCustomExpiry] = useState("");
@@ -100,6 +102,7 @@ function ApiKeyCreateForm({
 
   const submitDisabled =
     name.trim() === "" ||
+    roleDisabledReason?.(role, resource) !== undefined ||
     (expiryPreset === "custom" && customExpiry.trim() === "");
   const activeExpirationError = localExpirationError ?? expirationError ?? null;
 
@@ -116,7 +119,7 @@ function ApiKeyCreateForm({
 
   const handleResourceChange = (value: ApiKeyResource) => {
     setResource(value);
-    setRole(roleOfferedFor(role, resourceScope(value)));
+    setRole(roleAvailableFor(role, value, roleDisabledReason));
     onClearErrors?.();
   };
 
@@ -284,13 +287,18 @@ function resourceScope(resource: ApiKeyResource): "project" | "organization" {
   return "organization";
 }
 
-/** roleOfferedFor keeps the role when the scope offers it, else falls back to the default role. */
-function roleOfferedFor(
+/** roleAvailableFor keeps the role when the resource offers and allows it, else falls back to the default or first allowed role */
+function roleAvailableFor(
   role: SystemRole,
-  scope: "project" | "organization",
+  resource: ApiKeyResource,
+  roleDisabledReason: RoleDisabledReason | undefined,
 ): SystemRole {
-  if (apiKeyRolesOfferedForScope(scope).includes(role)) return role;
-  return DEFAULT_ROLE;
+  const allowed = apiKeyRolesOfferedForScope(resourceScope(resource)).filter(
+    (offered) => roleDisabledReason?.(offered, resource) === undefined,
+  );
+  if (allowed.includes(role)) return role;
+  if (allowed.includes(DEFAULT_ROLE)) return DEFAULT_ROLE;
+  return allowed[0] ?? DEFAULT_ROLE;
 }
 
 /** ApiKeyCreateValues is the resolved create-form payload the button forwards to the create mutation. */
@@ -314,10 +322,7 @@ export type ApiKeyCreateDialogContentProps =
       formError?: string | null;
       onClearErrors?: () => void;
       /** roleDisabledReason makes a role unselectable and explains why. */
-      roleDisabledReason?: (
-        role: SystemRole,
-        resource: ApiKeyResource,
-      ) => string | undefined;
+      roleDisabledReason?: RoleDisabledReason;
       /** permissionLimit shows the roles' permissions as "N of M" under the limit. */
       permissionLimit?: PermissionLimit;
     }
@@ -332,3 +337,9 @@ export type ApiKeyCreateDialogContentProps =
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
   ? Omit<T, K>
   : never;
+
+/** RoleDisabledReason explains why a role can't be issued on a resource, or is undefined when it can */
+type RoleDisabledReason = (
+  role: SystemRole,
+  resource: ApiKeyResource,
+) => string | undefined;

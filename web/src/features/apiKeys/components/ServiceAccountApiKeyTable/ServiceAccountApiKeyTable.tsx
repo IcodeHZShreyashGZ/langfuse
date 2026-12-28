@@ -261,7 +261,7 @@ function serviceAccountApiKeyColumns({
     }),
     createTableColumn<ServiceAccountApiKeyRow, Date>({
       accessorKey: "createdAt",
-      header: "Created By",
+      header: "Created by",
       hideBelowMd: true,
       enableResizing: false,
       enableSorting: true,
