@@ -22,7 +22,7 @@ import {
 } from "@langfuse/shared/rbac";
 
 import { apiKeyRoleDisplay } from "@/src/features/apiKey/fns/apiKeyRoleDisplay";
-import { apiKeyFilterColumns } from "@/src/features/apiKeys/apiKeyFilterColumns";
+import { apiKeyFilterColumns } from "@/src/features/apiKeys/constants/apiKeyFilterColumns";
 import { excludeGatewayApiKeys } from "@/src/features/ai-gateway/server/apiKey/excludeGatewayApiKeys";
 import { type ServerContext } from "@/src/features/context/server";
 import { hasAccess } from "@/src/features/rbac/utils/checkAccess";
@@ -102,6 +102,10 @@ const searchedColumns = [
 const apiKeyRoles = getSystemRoles({ principal: "apiKey" });
 
 const allActions: Action[] = [...allOrganizationActions, ...allProjectActions];
+
+const organizationActions = new Set<Action>(allOrganizationActions);
+
+const negatedOperators = new Set<string>(["does not contain", "none of"]);
 
 /** ListApiKeysSchema is one sorted, zero-based page of an org's keys in the given scopes */
 export const ListApiKeysSchema = z.object({
@@ -279,7 +283,7 @@ function findColumn(condition: FilterCondition): ColumnDefinition {
   if (!column) {
     throw new InvalidRequestError(`Invalid filter column: ${condition.column}`);
   }
-  if (column.type !== condition.type) {
+  if (!takesFilterType(column, condition)) {
     throw new InvalidRequestError(
       `Invalid ${condition.type} filter on column: ${column.id}`,
     );
@@ -287,40 +291,62 @@ function findColumn(condition: FilterCondition): ColumnDefinition {
   return column;
 }
 
+/** takesFilterType reports whether the column takes the condition's type, exact values included on text columns */
+function takesFilterType(
+  column: ColumnDefinition,
+  condition: FilterCondition,
+): boolean {
+  if (column.type === condition.type) return true;
+  return column.type === "string" && condition.type === "stringOptions";
+}
+
 /** permissionConditionToSql matches keys whose role is named, or grants an action named, by any of the values */
 function permissionConditionToSql(condition: FilterCondition): Prisma.Sql {
   if (condition.type !== "stringOptions") {
     throw new InvalidRequestError("Invalid permission filter");
   }
-  const roles = new Set(condition.value.flatMap(rolesForPermission));
-  return holdsAnyRoleSql([...roles], condition.operator === "none of");
+  const holdsAny = anyRoleMatchSql(condition.value.map(permissionRoleMatch));
+  if (condition.operator === "none of") return Prisma.sql`NOT ${holdsAny}`;
+  return holdsAny;
 }
 
-/** rolesForPermission resolves a role display name to its role, and an action to the roles granting it */
-function rolesForPermission(value: string): SystemRole[] {
+/** permissionRoleMatch resolves a role display name to its role, and an action to the role assignments that grant it */
+function permissionRoleMatch(value: string): RoleMatch {
   const name = value.trim().toLowerCase();
   const role = apiKeyRoles.find(
     (candidate) => apiKeyRoleDisplay(candidate).name.toLowerCase() === name,
   );
-  if (role) return [role];
+  if (role) return { roles: [role], organizationAssignmentsOnly: false };
   const action = allActions.find(
     (candidate) => candidate.toLowerCase() === name,
   );
-  if (action) return getSystemRolesGranting(action);
-  return [];
+  if (!action) return { roles: [], organizationAssignmentsOnly: false };
+  return {
+    roles: getSystemRolesGranting(action),
+    // a project-owned assignment binds only its role's project policies
+    organizationAssignmentsOnly: organizationActions.has(action),
+  };
 }
 
-/** holdsAnyRoleSql matches keys assigned any of the roles, or, negated, none of them */
-function holdsAnyRoleSql(roles: SystemRole[], negated: boolean): Prisma.Sql {
-  const exists = existsRoleSql(roles);
-  if (negated) return Prisma.sql`NOT ${exists}`;
-  return exists;
+/** anyRoleMatchSql matches keys holding a role assignment that satisfies any of the matches */
+function anyRoleMatchSql(matches: RoleMatch[]): Prisma.Sql {
+  const exists = matches
+    .filter((match) => match.roles.length > 0)
+    .map(roleMatchSql);
+  if (exists.length === 0) return Prisma.sql`FALSE`;
+  return Prisma.sql`(${Prisma.join(exists, " OR ")})`;
 }
 
-/** existsRoleSql matches keys assigned any of the roles */
-function existsRoleSql(roles: SystemRole[]): Prisma.Sql {
-  if (roles.length === 0) return Prisma.sql`FALSE`;
-  return Prisma.sql`EXISTS (SELECT 1 FROM role_assignments ra WHERE ra.api_key_id = ak.id AND ra.system_role::text IN (${Prisma.join(roles)}))`;
+/** roleMatchSql matches keys assigned one of the roles, on the organization when the match requires it */
+function roleMatchSql({
+  roles,
+  organizationAssignmentsOnly,
+}: RoleMatch): Prisma.Sql {
+  const holdsRole = Prisma.sql`ra.api_key_id = ak.id AND ra.system_role::text IN (${Prisma.join(roles)})`;
+  if (organizationAssignmentsOnly) {
+    return Prisma.sql`EXISTS (SELECT 1 FROM role_assignments ra WHERE ${holdsRole} AND ra.project_id IS NULL)`;
+  }
+  return Prisma.sql`EXISTS (SELECT 1 FROM role_assignments ra WHERE ${holdsRole})`;
 }
 
 /** userConditionToSql matches the creator's or the bound user's name */
@@ -333,7 +359,7 @@ function userConditionToSql(
     columnConditionToSql(condition, { ...column, internal: boundUserName }),
   ];
   // a negated match must hold for both names
-  if (condition.operator === "does not contain") {
+  if (negatedOperators.has(condition.operator)) {
     return Prisma.sql`(${Prisma.join(names, " AND ")})`;
   }
   return Prisma.sql`(${Prisma.join(names, " OR ")})`;
@@ -357,17 +383,20 @@ function searchToSql(text: string): Prisma.Sql {
   const fields = searchedColumns.map(
     (column) => Prisma.sql`${Prisma.raw(column)} ILIKE ${pattern}`,
   );
-  fields.push(existsRoleSql(rolesMatchingText(text)));
+  fields.push(anyRoleMatchSql(roleMatchesForText(text)));
   return Prisma.sql`(${Prisma.join(fields, " OR ")})`;
 }
 
-/** rolesMatchingText lists the roles whose display name contains the text, or that grant the action it names */
-function rolesMatchingText(text: string): SystemRole[] {
+/** roleMatchesForText matches the roles whose display name contains the text, or the action it names */
+function roleMatchesForText(text: string): RoleMatch[] {
   const needle = text.toLowerCase();
   const named = apiKeyRoles.filter((role) =>
     apiKeyRoleDisplay(role).name.toLowerCase().includes(needle),
   );
-  return [...new Set([...named, ...rolesForPermission(text)])];
+  return [
+    { roles: named, organizationAssignmentsOnly: false },
+    permissionRoleMatch(text),
+  ];
 }
 
 /** apiKeyListOrder sorts by the requested column first, then the default order */
@@ -437,3 +466,9 @@ export type ApiKeyListRow = ReturnType<typeof toApiKeyListRow>;
 
 /** FilterCondition is one condition of a filter */
 type FilterCondition = FilterState[number];
+
+/** RoleMatch is a set of roles a key's assignment must hold, optionally only on the organization */
+type RoleMatch = {
+  roles: SystemRole[];
+  organizationAssignmentsOnly: boolean;
+};
